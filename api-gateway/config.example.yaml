@@ -1,0 +1,36 @@
+server:
+  host: localhost
+  port: "8080"
+  read_timeout: 10s
+  write_timeout: 30s
+  idle_timeout: 120s
+
+database:
+  host: 127.0.0.1
+  port: "3306"
+  user: "your_user_name"
+  password: "your_user_pass"
+  dbname: vmms_gateway
+  migrations_dir: "./internal/repository/usersrepo/migrations"
+
+jwt:
+  secret_key: "112900291100"
+  expires_hours: 24
+  token_name: "cookie_token"
+  token_max_age: 24
+
+grpc:
+  host: "localhost"
+  port: "50053"
+  timeout: 5s
+  max_retries: 3
+
+logger:
+  level: "debug"
+  filepath: "logs/api-gateway.log"
+  maxsize: 10
+
+tracing:
+  host: "localhost"
+  port: "4317"
+  sample_rate: 1.0

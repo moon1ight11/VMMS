@@ -1,0 +1,36 @@
+type User {
+    id: ID!
+    email: String!
+    name: String!
+    createdAt: String!
+}
+
+type Car {
+    id: ID!
+    userId: ID!
+    brand: String!
+    model: String!
+    year: Int!
+    mileage: Int!
+    lastOilChangeMileage: Int!
+}
+
+type AuthPayload {
+    token: String!
+    user: User!
+}
+
+type Query {
+    me: User!
+    myCars: [Car!]!
+    myCar(id: ID!): Car!
+}
+
+type Mutation {
+    register(email: String!, password: String!, name: String!): AuthPayload!
+    login(email: String!, password: String!): AuthPayload!
+    logout: Boolean!
+    
+    carRegister(brand: String!, model: String!, year: Int!, mileage: Int!, lastOilChangeMileage: Int!): Car!
+    oilChange(id: ID!, mileage: Int!): Car!
+}

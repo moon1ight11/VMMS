@@ -1,0 +1,25 @@
+grpc:
+  listener_port: ":50053"
+
+database:
+  host: 127.0.0.1
+  port: "3307"
+  user: "your_user_name"
+  password: "your_user_pass"
+  dbname: vmms_carservice
+  migrations_dir: "./internal/repository/migrations"
+
+notifications:
+  host: "localhost"
+  port: "8085"
+
+logger:
+  level: "debug"
+  filepath: "logs/car-service.log"
+  maxsize: 10
+
+tracing:
+  host: "localhost"
+  port: "4317"
+  endpoint: "localhost:4317"
+  tracing_rate: 1.0

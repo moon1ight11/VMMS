@@ -1,0 +1,11 @@
+/logs
+*.log
+*.log.*
+
+config.yaml
+config.yml
+*.local.yaml
+*.local.yml
+!config.example.yaml
+
+/notifications

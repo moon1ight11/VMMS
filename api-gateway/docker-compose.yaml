@@ -1,0 +1,39 @@
+services:
+  mysql:
+    image: mysql:5.7
+    container_name: gateway-mysql
+    environment:
+      MYSQL_ROOT_PASSWORD: rootpass
+      MYSQL_DATABASE: vmms_gateway
+      MYSQL_USER: gateway_user
+      MYSQL_PASSWORD: gateway_pass
+    ports:
+      - "3306:3306"
+    volumes:
+      - "./temp_files/mysql_data:/var/lib/mysql"
+    networks:
+      - gateway-network
+    healthcheck:
+      test: [ "CMD", "mysqladmin", "ping", "-h", "localhost", "-uroot", "-prootpass" ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  jaeger:
+    image: jaegertracing/all-in-one:latest
+    container_name: gateway-jaeger
+    ports:
+      - "16686:16686"
+      - "4317:4317"
+    networks:
+      - gateway-network
+    restart: unless-stopped
+
+networks:
+  gateway-network:
+    driver: bridge
+
+volumes:
+  mysql-data:
+    driver: local

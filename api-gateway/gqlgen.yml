@@ -1,0 +1,27 @@
+schema:
+  - internal/delivery/graph/schema/*.graphqls
+
+exec:
+  filename: internal/delivery/graph/generated/generated.go
+  package: generated
+
+model:
+  filename: internal/delivery/graph/model/models_gen.go
+  package: model
+
+resolver:
+  layout: follow-schema
+  dir: internal/delivery/graph/resolver
+  package: resolver
+  filename_template: "{name}.resolver.go"
+
+autobind:
+  - "api-gateway/internal/delivery/graph/model"
+
+models:
+  User:
+    model: api-gateway/internal/delivery/graph/model.User
+  Car:
+    model: api-gateway/internal/delivery/graph/model.Car
+  AuthPayload:
+    model: api-gateway/internal/delivery/graph/model.AuthPayload

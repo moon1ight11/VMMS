@@ -1,0 +1,52 @@
+syntax = "proto3";
+
+package autoservice;
+
+option go_package = "car-service/proto";
+
+service AutoService {
+    rpc AddCar(AddCarRequest) returns (CarResponse);
+    rpc OilChange(OilChangeRequest) returns (CarResponse);
+    rpc GetUsersCars(GetUsersCarsRequest) returns (GetUsersCarsResponse);
+    rpc GetOneCar(GetOneCarRequest) returns (CarResponse);
+}
+
+message AddCarRequest {
+    string user_id = 1;
+    string user_email = 2;
+    string brand = 3;
+    string model = 4;
+    int32 year = 5;
+    int32 mileage = 6;
+    int32 last_oil_change = 7;
+}
+
+message OilChangeRequest {
+    string car_id = 1;
+    string user_id = 2;
+    string user_email = 3;
+    int32 mileage = 4;
+}
+
+message GetUsersCarsRequest {
+    string user_id = 1;
+}
+
+message GetUsersCarsResponse {
+    repeated CarResponse cars = 1;
+}
+
+message GetOneCarRequest {
+    string car_id = 1;
+    string user_id = 2;
+}
+
+message CarResponse {
+    string id = 1;
+    string user_id = 2;
+    string brand = 3;
+    string model = 4;
+    int32 year = 5;
+    int32 mileage = 6;
+    int32 last_oil_change = 7;
+}

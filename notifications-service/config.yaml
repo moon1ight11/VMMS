@@ -1,0 +1,8 @@
+server:
+  host: "localhost"
+  port: "8085"
+
+logger:
+  level: "debug"
+  filepath: "logs/notifications-service.log"
+  maxsize: 10
