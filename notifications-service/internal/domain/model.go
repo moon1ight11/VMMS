@@ -3,11 +3,13 @@ package domain
 import "time"
 
 type Car struct {
-	Id        string `json:"id"`
-	UserId    string `json:"user_id"`
-	Model     string `json:"model"`
-	Year      int    `json:"year"`
-	Mileage   int    `json:"mileage"`
+	ID                   string `json:"id"`
+	UserID               string `json:"user_id"`
+	Brand                string `json:"brand"`
+	Model                string `json:"model"`
+	Year                 int    `json:"year"`
+	Mileage              int    `json:"mileage"`
+	LastOilChangeMileage int    `json:"lastOilChangeMileage"`
 }
 
 type CarNotification struct {
@@ -22,13 +24,13 @@ type CarNotification struct {
 }
 
 type CarNotificationEvent struct {
-	Type         string            `json:"type"`
-	CreatedAt    time.Time         `json:"created_at"`
-	UserEmail    string            `json:"user_email"`
-	Car          Car               `json:"car"`
+	Type      string    `json:"type"`
+	CreatedAt time.Time `json:"created_at"`
+	UserEmail string    `json:"user_email"`
+	Car       Car       `json:"car"`
 }
 
 const (
-	NotificationTypeCarRegistered = "car_registered"
-	NotificationTypeOilChange     = "oil_change"
+	EventTypeCarAdded   = "car_added"
+	EventTypeOilChanged = "oil_changed"
 )

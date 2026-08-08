@@ -2,195 +2,84 @@ package autousecases
 
 import (
 	"api-gateway/internal/domain"
-	pb "api-gateway/proto"
 	"context"
-	"fmt"
 
 	"github.com/google/uuid"
 	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/codes"
 )
 
 func (c *AutoUsecase) AddCar(
 	ctx context.Context,
-	userId uuid.UUID,
+	userID uuid.UUID,
 	userEmail string,
 	brand, model string,
-	year, mileage, lastoilchange int,
+	year, mileage, lastOilChange int,
 ) (*domain.Car, error) {
-	// задаем начальный спан для юзкейса
-	ctx, span := c.tracer.Start(ctx, "Usecase.AddCar")
+	ctx, span := c.tracer.Start(ctx, "usecase.Auto.AddCar")
 	defer span.End()
 
-	// задаем кастомные атрибуты
 	span.SetAttributes(
-		attribute.String("user.id", userId.String()),
+		attribute.String("user.id", userID.String()),
 		attribute.String("user.email", userEmail),
 		attribute.String("car.brand", brand),
 		attribute.String("car.model", model),
 	)
 
-	// моделируем запрос
-	req := &pb.AddCarRequest{
-		UserId:        userId.String(),
-		UserEmail:     userEmail,
-		Brand:         brand,
-		Model:         model,
-		Year:          int32(year),
-		Mileage:       int32(mileage),
-		LastOilChange: int32(lastoilchange),
-	}
-
-	// отправляем запрос в профильный микросервис
-	resp, err := c.grpcClient.AddCar(ctx, req)
+	car, err := c.autoRepo.AddCar(ctx, userID, userEmail, brand, model, year, mileage, lastOilChange)
 	if err != nil {
-		span.RecordError(err)
-		span.SetStatus(codes.Error, err.Error())
-		return nil, fmt.Errorf("error in AddCarUsecase: %w", err)
+		return nil, err
 	}
 
-	car, err := c.convertToModel(resp)
-	if err != nil {
-		span.RecordError(err)
-		span.SetStatus(codes.Error, err.Error())
-		return nil, fmt.Errorf("error in AddCarUsecase: %w", err)
-	}
-
-	// возвращаем конвертированную модель
 	return car, nil
 }
 
-func (c *AutoUsecase) OilChange(ctx context.Context, carId string, userId uuid.UUID, userEmail string, mileage int) (*domain.Car, error) {
-	// задаем начальный спан для юзкейса
-	ctx, span := c.tracer.Start(ctx, "Usecase.OilChange")
+func (c *AutoUsecase) OilChange(ctx context.Context, carID string, userID uuid.UUID, userEmail string, mileage int) (*domain.Car, error) {
+	ctx, span := c.tracer.Start(ctx, "usecase.Auto.OilChange")
 	defer span.End()
 
-	// задаем кастомные атрибуты
 	span.SetAttributes(
-		attribute.String("car.id", carId),
-		attribute.String("user.id", userId.String()),
+		attribute.String("car.id", carID),
+		attribute.String("user.id", userID.String()),
 		attribute.Int("new.mileage", mileage),
 	)
 
-	// моделируем запрос
-	req := &pb.OilChangeRequest{
-		CarId:     carId,
-		UserId:    userId.String(),
-		UserEmail: userEmail,
-		Mileage:   int32(mileage),
-	}
-
-	// отправляем запрос в профильный микросервис
-	resp, err := c.grpcClient.OilChange(ctx, req)
+	car, err := c.autoRepo.OilChange(ctx, carID, userID, userEmail, mileage)
 	if err != nil {
-		span.RecordError(err)
-		span.SetStatus(codes.Error, err.Error())
-		return nil, fmt.Errorf("error in OilChangeUsecase: %w", err)
+		return nil, err
 	}
 
-	car, err := c.convertToModel(resp)
-	if err != nil {
-		span.RecordError(err)
-		span.SetStatus(codes.Error, err.Error())
-		return nil, fmt.Errorf("error in OilChangeUsecase: %w", err)
-	}
-
-	// возвращаем конвертированную модель
 	return car, nil
 }
 
-func (c *AutoUsecase) GetUsersCars(ctx context.Context, userId uuid.UUID) ([]*domain.Car, error) {
-	// задаем начальный спан для юзкейса
-	ctx, span := c.tracer.Start(ctx, "Usecase.GetUsersCars")
+func (c *AutoUsecase) GetUsersCars(ctx context.Context, userID uuid.UUID) ([]*domain.Car, error) {
+	ctx, span := c.tracer.Start(ctx, "usecase.Auto.GetUsersCars")
 	defer span.End()
 
-	// задаем кастомные атрибуты
-	span.SetAttributes(attribute.String("user.id", userId.String()))
+	span.SetAttributes(attribute.String("user.id", userID.String()))
 
-	// моделируем запрос
-	req := &pb.GetUsersCarsRequest{
-		UserId: userId.String(),
-	}
-
-	// отправляем запрос в профильный микросервис
-	resp, err := c.grpcClient.GetUsersCars(ctx, req)
+	cars, err := c.autoRepo.GetUsersCars(ctx, userID)
 	if err != nil {
-		span.RecordError(err)
-		span.SetStatus(codes.Error, err.Error())
-		return nil, fmt.Errorf("error in GetUsersCarsUsecase: %w", err)
-	}
-
-	// создаем список машин
-	cars := make([]*domain.Car, len(resp.Cars))
-	for i, car := range resp.Cars {
-		cars[i], err = c.convertToModel(car)
-		if err != nil {
-			span.RecordError(err)
-			span.SetStatus(codes.Error, err.Error())
-			return nil, fmt.Errorf("error in GetUsersCarsUsecase: %w", err)
-		}
+		return nil, err
 	}
 
 	span.SetAttributes(attribute.Int("cars.count", len(cars)))
 
-	// возвращаем конвертированную модель
 	return cars, nil
 }
 
-func (c *AutoUsecase) GetOneCar(ctx context.Context, carId string, userId uuid.UUID) (*domain.Car, error) {
-	// задаем начальный спан для юзкейса
-	ctx, span := c.tracer.Start(ctx, "Usecase.GetOneCar")
+func (c *AutoUsecase) GetOneCar(ctx context.Context, carID string, userID uuid.UUID) (*domain.Car, error) {
+	ctx, span := c.tracer.Start(ctx, "usecase.Auto.GetOneCar")
 	defer span.End()
 
-	// задаем кастомные атрибуты
 	span.SetAttributes(
-		attribute.String("car.id", carId),
-		attribute.String("user.id", userId.String()),
+		attribute.String("car.id", carID),
+		attribute.String("user.id", userID.String()),
 	)
 
-	// моделируем запрос
-	req := &pb.GetOneCarRequest{
-		CarId:  carId,
-		UserId: userId.String(),
-	}
-
-	// отправляем запрос в профильный микросервис
-	resp, err := c.grpcClient.GetOneCar(ctx, req)
+	car, err := c.autoRepo.GetOneCar(ctx, carID, userID)
 	if err != nil {
-		span.RecordError(err)
-		span.SetStatus(codes.Error, err.Error())
-		return nil, fmt.Errorf("error in GetOneCarUsecase: %w", err)
+		return nil, err
 	}
 
-	car, err := c.convertToModel(resp)
-	if err != nil {
-		span.RecordError(err)
-		span.SetStatus(codes.Error, err.Error())
-		return nil, fmt.Errorf("error in GetOneCarUsecase: %w", err)
-	}
-
-	// возвращаем конвертированную модель
 	return car, nil
-}
-
-// хэлпер для конвертации моделей из грпс в нашу местную
-func (c *AutoUsecase) convertToModel(pb *pb.CarResponse) (*domain.Car, error) {
-	carId, err := uuid.Parse(pb.Id)
-	if err != nil {
-		return nil, err
-	}
-	userId, err := uuid.Parse(pb.UserId)
-	if err != nil {
-		return nil, err
-	}
-
-	return &domain.Car{
-		ID:                   carId,
-		UserId:               userId,
-		Brand:                pb.Brand,
-		Model:                pb.Model,
-		Year:                 int(pb.Year),
-		Mileage:              int(pb.Mileage),
-		LastOilChangeMileage: int(pb.LastOilChange),
-	}, nil
 }

@@ -4,6 +4,7 @@ import (
 	"car-service/internal/config"
 	"database/sql"
 	"fmt"
+
 	_ "github.com/go-sql-driver/mysql"
 	"github.com/pressly/goose/v3"
 )
@@ -13,7 +14,6 @@ type DataBase struct {
 	MigrationsDir string
 }
 
-// открытие соединения с базой данных
 func NewStorage(cfg *config.Config) (*DataBase, error) {
 	connStr := fmt.Sprintf("%s:%s@tcp(%s:%s)/%s?parseTime=true",
 		cfg.Database.User,
@@ -25,11 +25,11 @@ func NewStorage(cfg *config.Config) (*DataBase, error) {
 
 	db, err := sql.Open("mysql", connStr)
 	if err != nil {
-		return nil, fmt.Errorf("error in NewStorage: %w", err)
+		return nil, fmt.Errorf("repo.NewStorage: %w", err)
 	}
 
 	if err = db.Ping(); err != nil {
-		return nil, fmt.Errorf("error in NewStorage: %w", err)
+		return nil, fmt.Errorf("repo.NewStorage: %w", err)
 	}
 
 	return &DataBase{
@@ -38,22 +38,20 @@ func NewStorage(cfg *config.Config) (*DataBase, error) {
 	}, nil
 }
 
-// метод DB для применения миграций
 func (d *DataBase) UpMigrations() error {
 	goose.SetBaseFS(nil)
 	if err := goose.SetDialect("mysql"); err != nil {
-		return fmt.Errorf("error in UpMigrations: %w", err)
+		return fmt.Errorf("repo.UpMigrations: %w", err)
 	}
 
 	err := goose.Up(d.DB, d.MigrationsDir)
 	if err != nil {
-		return fmt.Errorf("error in UpMigrations: %w", err)
+		return fmt.Errorf("repo.UpMigrations: %w", err)
 	}
 
 	return nil
 }
 
-// закрытие базы данных
 func (s *DataBase) Close() error {
 	return s.DB.Close()
 }

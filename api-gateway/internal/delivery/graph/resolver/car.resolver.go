@@ -1,8 +1,9 @@
 package resolver
 
 import (
-	graphmodel "api-gateway/internal/delivery/graph/model"
+	"api-gateway/internal/delivery/graph/model"
 	"api-gateway/internal/delivery/middleware"
+	"api-gateway/internal/domain"
 	"context"
 	"fmt"
 
@@ -18,199 +19,146 @@ func (r *mutationResolver) CarRegister(
 	year int,
 	mileage int,
 	lastOilChangeMileage int,
-) (*graphmodel.Car, error) {
-	// создаем стартовый спан для резолвера
-	ctx, span := r.tracer.Start(ctx, "Resolver.CarRegister")
+) (*model.Car, error) {
+	ctx, span := r.tracer.Start(ctx, "resolver.Car.Register")
 	defer span.End()
 
-	// устанавливаем кастомные атрибуты
 	span.SetAttributes(
 		attribute.String("car.brand", brand),
 		attribute.String("car.model", model),
 		attribute.Int("car.year", year),
 	)
 
-	// проверяем авторизацию
 	userID, err := middleware.RequireAuth(ctx)
 	if err != nil {
 		span.RecordError(err)
 		span.SetStatus(codes.Error, err.Error())
-		r.logger.Error("Error in CarRegisterResolver", "error", err)
-		return nil, fmt.Errorf("error in CarRegisterResolver: %w", err)
+		r.logger.Error("Failed to register car", "error", err)
+		return nil, fmt.Errorf("resolver.Car.Register: %w", err)
 	}
 
-	span.SetAttributes(
-		attribute.String("user.id", userID.String()),
-	)
+	span.SetAttributes(attribute.String("user.id", userID.String()))
 
-	// получаем пользователя
 	user, err := r.userService.GetUserByID(ctx, userID)
 	if err != nil {
 		span.RecordError(err)
 		span.SetStatus(codes.Error, err.Error())
-		r.logger.Error("Error in CarRegisterResolver", "error", err)
-		return nil, fmt.Errorf("error in CarRegisterResolver: %w", err)
+		r.logger.Error("Failed to register car", "error", err)
+		return nil, fmt.Errorf("resolver.Car.Register: %w", err)
 	}
 
-	// идем в сервисы для добавления тачки
 	car, err := r.autoServices.AddCar(ctx, userID, user.Email, brand, model, year, mileage, lastOilChangeMileage)
 	if err != nil {
 		span.RecordError(err)
 		span.SetStatus(codes.Error, err.Error())
-		r.logger.Error("Error in CarRegisterResolver", "error", err, "user_id", userID)
-		return nil, fmt.Errorf("error in CarRegisterResolver: %w", err)
+		r.logger.Error("Failed to register car", "userID", userID, "error", err)
+		return nil, fmt.Errorf("resolver.Car.Register: %w", err)
 	}
 
-	// возвращаем добавленный автомобиль
-	return &graphmodel.Car{
-		ID:                   car.ID.String(),
-		UserId:               car.UserId.String(),
-		Brand:                car.Brand,
-		Model:                car.Model,
-		Year:                 car.Year,
-		Mileage:              car.Mileage,
-		LastOilChangeMileage: car.LastOilChangeMileage,
-	}, nil
+	return toGraphQLCar(car), nil
 }
 
 // OilChange is the resolver for the oilChange field.
-func (r *mutationResolver) OilChange(ctx context.Context, carId string, mileage int) (*graphmodel.Car, error) {
-	// создаем стартовый спан для резолвера
-	ctx, span := r.tracer.Start(ctx, "Resolver.OilChange")
+func (r *mutationResolver) OilChange(ctx context.Context, carID string, mileage int) (*model.Car, error) {
+	ctx, span := r.tracer.Start(ctx, "resolver.Car.OilChange")
 	defer span.End()
 
-	// устанавливаем кастомные атрибуты
 	span.SetAttributes(
-		attribute.String("car.id", carId),
+		attribute.String("car.id", carID),
 		attribute.Int("new.mileage", mileage),
 	)
 
-	// проверяем авторизацию
 	userID, err := middleware.RequireAuth(ctx)
 	if err != nil {
 		span.RecordError(err)
 		span.SetStatus(codes.Error, err.Error())
-		r.logger.Error("Error in OilChangeResolver", "error", err)
-		return nil, fmt.Errorf("error in OilChangeResolver: %w", err)
+		r.logger.Error("Failed to update oil change", "error", err)
+		return nil, fmt.Errorf("resolver.Car.OilChange: %w", err)
 	}
 
-	span.SetAttributes(
-		attribute.String("user.id", userID.String()),
-	)
+	span.SetAttributes(attribute.String("user.id", userID.String()))
 
-	// получаем пользователя
-	user, err := r.userService.GetUserByID(ctx, userID)
+	email, _ := middleware.GetUserEmailFromContext(ctx)
+
+	car, err := r.autoServices.OilChange(ctx, carID, userID, email, mileage)
 	if err != nil {
 		span.RecordError(err)
 		span.SetStatus(codes.Error, err.Error())
-		r.logger.Error("Error in OilChangeResolver", "error", err)
-		return nil, fmt.Errorf("error in OilChangeResolver: %w", err)
+		r.logger.Error("Failed to update oil change", "userID", userID, "carID", carID, "error", err)
+		return nil, fmt.Errorf("resolver.Car.OilChange: %w", err)
 	}
 
-	// идем в сервисы для изменения информации по замене масла
-	car, err := r.autoServices.OilChange(ctx, carId, userID, user.Email, mileage)
-	if err != nil {
-		span.RecordError(err)
-		span.SetStatus(codes.Error, err.Error())
-		r.logger.Error("Error in OilChangeResolver", "error", err, "user_id", userID)
-		return nil, fmt.Errorf("error in OilChangeResolver: %w", err)
-	}
-
-	// возвращаем обновленную инфу по тачке
-	return &graphmodel.Car{
-		ID:                   car.ID.String(),
-		UserId:               car.UserId.String(),
-		Brand:                car.Brand,
-		Model:                car.Model,
-		Year:                 car.Year,
-		Mileage:              car.Mileage,
-		LastOilChangeMileage: car.LastOilChangeMileage,
-	}, nil
+	return toGraphQLCar(car), nil
 }
 
 // MyCars is the resolver for the myCars field.
-func (r *queryResolver) MyCars(ctx context.Context) ([]*graphmodel.Car, error) {
-	// создаем стартовый спан для резолвера
-	ctx, span := r.tracer.Start(ctx, "Resolver.MyCars")
+func (r *queryResolver) MyCars(ctx context.Context) ([]*model.Car, error) {
+	ctx, span := r.tracer.Start(ctx, "resolver.Car.MyCars")
 	defer span.End()
 
-	// проверяем авторизацию
 	userID, err := middleware.RequireAuth(ctx)
 	if err != nil {
 		span.RecordError(err)
 		span.SetStatus(codes.Error, err.Error())
-		r.logger.Error("Error in MyCarsResolver", "error", err)
-		return nil, fmt.Errorf("error in MyCarsResolver: %w", err)
+		r.logger.Error("Failed to get user cars", "error", err)
+		return nil, fmt.Errorf("resolver.Car.MyCars: %w", err)
 	}
 
-	// устанавливаем кастомные атрибуты
 	span.SetAttributes(attribute.String("user.id", userID.String()))
 
-	// получаем список машин пользователя из сервиса (общая инфа)
 	cars, err := r.autoServices.GetUsersCars(ctx, userID)
 	if err != nil {
 		span.RecordError(err)
 		span.SetStatus(codes.Error, err.Error())
-		r.logger.Error("Error in MyCarsResolver", "error", err, "user_id", userID)
-		return nil, fmt.Errorf("error in MyCarsResolver: %w", err)
+		r.logger.Error("Failed to get user cars", "userID", userID, "error", err)
+		return nil, fmt.Errorf("resolver.Car.MyCars: %w", err)
 	}
 
-	// приводим тип
-	vehicles := make([]*graphmodel.Car, len(cars))
+	vehicles := make([]*model.Car, len(cars))
 	for i, car := range cars {
-		vehicles[i] = &graphmodel.Car{
-			ID:                   car.ID.String(),
-			UserId:               car.UserId.String(),
-			Brand:                car.Brand,
-			Model:                car.Model,
-			Year:                 car.Year,
-			Mileage:              car.Mileage,
-			LastOilChangeMileage: car.LastOilChangeMileage,
-		}
+		vehicles[i] = toGraphQLCar(car)
 	}
 
-	// возвращаем список машин
 	return vehicles, nil
 }
 
 // MyCar is the resolver for the myCar field.
-func (r *queryResolver) MyCar(ctx context.Context, carId string) (*graphmodel.Car, error) {
-	// создаем стартовый спан для резолвера
-	ctx, span := r.tracer.Start(ctx, "Resolver.MyCar")
+func (r *queryResolver) MyCar(ctx context.Context, carID string) (*model.Car, error) {
+	ctx, span := r.tracer.Start(ctx, "resolver.Car.MyCar")
 	defer span.End()
 
-	// проверяем авторизацию
 	userID, err := middleware.RequireAuth(ctx)
 	if err != nil {
 		span.RecordError(err)
 		span.SetStatus(codes.Error, err.Error())
-		r.logger.Error("Error in MyCarResolver", "error", err)
-		return nil, fmt.Errorf("error in MyCarResolver: %w", err)
+		r.logger.Error("Failed to get car", "error", err)
+		return nil, fmt.Errorf("resolver.Car.MyCar: %w", err)
 	}
 
-	// устанавливаем кастомные атрибуты
 	span.SetAttributes(
 		attribute.String("user.id", userID.String()),
-		attribute.String("car.id", carId),
+		attribute.String("car.id", carID),
 	)
 
-	// получаем машину пользователя из сервиса (подробная инфа)
-	car, err := r.autoServices.GetOneCar(ctx, carId, userID)
+	car, err := r.autoServices.GetOneCar(ctx, carID, userID)
 	if err != nil {
 		span.RecordError(err)
 		span.SetStatus(codes.Error, err.Error())
-		r.logger.Error("Error in MyCarResolver", "error", err, "user_id", userID)
-		return nil, fmt.Errorf("error in MyCarResolver: %w", err)
+		r.logger.Error("Failed to get car", "userID", userID, "carID", carID, "error", err)
+		return nil, fmt.Errorf("resolver.Car.MyCar: %w", err)
 	}
 
-	// возвращаем машину
-	return &graphmodel.Car{
+	return toGraphQLCar(car), nil
+}
+
+func toGraphQLCar(car *domain.Car) *model.Car {
+	return &model.Car{
 		ID:                   car.ID.String(),
-		UserId:               car.UserId.String(),
+		UserId:               car.UserID.String(),
 		Brand:                car.Brand,
 		Model:                car.Model,
 		Year:                 car.Year,
 		Mileage:              car.Mileage,
 		LastOilChangeMileage: car.LastOilChangeMileage,
-	}, nil
+	}
 }

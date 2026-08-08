@@ -11,83 +11,73 @@ import (
 	"github.com/google/uuid"
 )
 
-// сохранение сообщения в аутбокс
 func (r *OutboxRepo) Save(ctx context.Context, event domain.NotificationEvent, tx *sql.Tx) error {
-	// задаем начальный спан для аутбокса
-	ctx, span := r.tracer.Start(ctx, "OutboxRepo.Save")
+	ctx, span := r.tracer.Start(ctx, "repo.Outbox.Save")
 	defer span.End()
 
-	// маршалим событие
 	payload, err := json.Marshal(event)
 	if err != nil {
 		span.RecordError(err)
-		return fmt.Errorf("failed to marshal event: %w", err)
+		return fmt.Errorf("repo.Outbox.Save: %w", err)
 	}
 
-	// генерируем айдишник для события
 	id := uuid.New().String()
 
-	// моделируем зарпос
 	query := `
-				INSERT INTO outbox_messages (
-					id, 
-					event_type, 
-					aggregate_id, 
-					payload, 
-					status, 
-					created_at
-				) VALUES (?, ?, ?, ?, ?, ?)
-			`
-
-	// выполняем запрос
-	_, err = tx.ExecContext(
-		ctx,
-		query,
-		id,
-		event.Type,
-		event.Car.Id,
-		payload,
-		domain.StatusFailed,
-		time.Now(),
-	)
-	if err != nil {
-		span.RecordError(err)
-		return fmt.Errorf("failed to save outbox message: %w", err)
-	}
-
-	return nil
-}
-
-// получение неотправленных сообщений
-func (r *OutboxRepo) GetFailedMessages(ctx context.Context, tx *sql.Tx, limit int) ([]domain.OutboxMessage, error) {
-	// задаем начальный спан для аутбокса
-	ctx, span := r.tracer.Start(ctx, "OutboxRepo.GetFailedMessages")
-	defer span.End()
-
-	// моделируем запрос
-	query := `
-		SELECT 
+		INSERT INTO outbox_messages (
 			id, 
 			event_type, 
 			aggregate_id, 
 			payload, 
 			status, 
 			created_at
-		FROM outbox_messages
-		WHERE status IN ('failed')
-		ORDER BY created_at ASC
-		LIMIT ?
+		) VALUES (?, ?, ?, ?, ?, ?)
 	`
 
-	// выполняем
-	rows, err := tx.QueryContext(ctx, query, limit)
+	_, err = tx.ExecContext(
+		ctx,
+		query,
+		id,
+		event.Type,
+		event.Car.ID,
+		payload,
+		domain.OutboxStatusPending,
+		time.Now(),
+	)
 	if err != nil {
 		span.RecordError(err)
-		return nil, fmt.Errorf("failed to query failed messages: %w", err)
+		return fmt.Errorf("repo.Outbox.Save: %w", err)
+	}
+
+	return nil
+}
+
+func (r *OutboxRepo) GetPendingMessages(ctx context.Context, tx *sql.Tx, limit int) ([]domain.OutboxMessage, error) {
+	ctx, span := r.tracer.Start(ctx, "repo.Outbox.GetPendingMessages")
+	defer span.End()
+
+	query := `
+    	SELECT 
+       		id, 
+        	event_type, 
+        	aggregate_id, 
+        	payload, 
+        	status, 
+        	created_at
+    	FROM outbox_messages
+    	WHERE status IN (?, ?)
+    	ORDER BY created_at ASC
+    	LIMIT ?
+    	FOR UPDATE
+		`
+
+	rows, err := tx.QueryContext(ctx, query, domain.OutboxStatusPending, domain.OutboxStatusFailed, limit)
+	if err != nil {
+		span.RecordError(err)
+		return nil, fmt.Errorf("repo.Outbox.GetPendingMessages: %w", err)
 	}
 	defer rows.Close()
 
-	// собираем срез из событий
 	var messages []domain.OutboxMessage
 	for rows.Next() {
 		var msg domain.OutboxMessage
@@ -102,7 +92,7 @@ func (r *OutboxRepo) GetFailedMessages(ctx context.Context, tx *sql.Tx, limit in
 		)
 		if err != nil {
 			span.RecordError(err)
-			return nil, fmt.Errorf("failed to scan message: %w", err)
+			return nil, fmt.Errorf("repo.Outbox.GetPendingMessages: %w", err)
 		}
 
 		messages = append(messages, msg)
@@ -110,51 +100,45 @@ func (r *OutboxRepo) GetFailedMessages(ctx context.Context, tx *sql.Tx, limit in
 
 	if err = rows.Err(); err != nil {
 		span.RecordError(err)
-		return nil, fmt.Errorf("error iterating rows: %w", err)
+		return nil, fmt.Errorf("repo.Outbox.GetPendingMessages: %w", err)
 	}
 
 	return messages, nil
 }
 
-// пометка сообщения как отправленного
 func (r *OutboxRepo) MarkAsSent(ctx context.Context, tx *sql.Tx, id string) error {
-	// задаем начальный спан для аутбокса
-	ctx, span := r.tracer.Start(ctx, "OutboxRepo.MarkAsSent")
+	ctx, span := r.tracer.Start(ctx, "repo.Outbox.MarkAsSent")
 	defer span.End()
 
-	// моделируем запрос
 	query := `
 		UPDATE outbox_messages 
 		SET status = ?, 
 		    processed_at = ?
-		WHERE id = ? AND status IN ('pending', 'failed')
+		WHERE id = ? AND status IN (?, ?)
 	`
 
-	// выполняем запрос
-	result, err := tx.ExecContext(ctx, query, domain.StatusSent, time.Now(), id)
+	result, err := tx.ExecContext(ctx, query, domain.OutboxStatusSent, time.Now(), id, domain.OutboxStatusPending, domain.OutboxStatusFailed)
 	if err != nil {
 		span.RecordError(err)
-		return fmt.Errorf("failed to mark message as sent: %w", err)
+		return fmt.Errorf("repo.Outbox.MarkAsSent: %w", err)
 	}
 
-	// проверяем, что что-то поменяли
 	rows, err := result.RowsAffected()
 	if err != nil {
 		span.RecordError(err)
-		return fmt.Errorf("failed to get rows affected: %w", err)
+		return fmt.Errorf("repo.Outbox.MarkAsSent: %w", err)
 	}
 	if rows == 0 {
+		err := fmt.Errorf("message with id %s not found or already processed", id)
 		span.RecordError(err)
-		return fmt.Errorf("message with id %s not found or already processed", id)
+		return fmt.Errorf("repo.Outbox.MarkAsSent: %w", err)
 	}
 
 	return nil
 }
 
-// пометка о том что сообщение не отправилось
 func (r *OutboxRepo) MarkAsFailed(ctx context.Context, tx *sql.Tx, id string) error {
-	// задаем начальный спан для аутбокса
-	ctx, span := r.tracer.Start(ctx, "OutboxRepo.MarkAsFailed")
+	ctx, span := r.tracer.Start(ctx, "repo.Outbox.MarkAsFailed")
 	defer span.End()
 
 	query := `
@@ -164,20 +148,21 @@ func (r *OutboxRepo) MarkAsFailed(ctx context.Context, tx *sql.Tx, id string) er
 		WHERE id = ?
 	`
 
-	result, err := tx.ExecContext(ctx, query, domain.StatusFailed, time.Now(), id)
+	result, err := tx.ExecContext(ctx, query, domain.OutboxStatusFailed, time.Now(), id)
 	if err != nil {
 		span.RecordError(err)
-		return fmt.Errorf("failed to mark message as failed: %w", err)
+		return fmt.Errorf("repo.Outbox.MarkAsFailed: %w", err)
 	}
 
 	rows, err := result.RowsAffected()
 	if err != nil {
 		span.RecordError(err)
-		return fmt.Errorf("failed to get rows affected: %w", err)
+		return fmt.Errorf("repo.Outbox.MarkAsFailed: %w", err)
 	}
 	if rows == 0 {
+		err := fmt.Errorf("message with id %s not found", id)
 		span.RecordError(err)
-		return fmt.Errorf("message with id %s not found", id)
+		return fmt.Errorf("repo.Outbox.MarkAsFailed: %w", err)
 	}
 
 	return nil

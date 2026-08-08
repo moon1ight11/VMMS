@@ -18,7 +18,7 @@ type User struct {
 // модель авто
 type Car struct {
 	ID                   uuid.UUID `json:"id"`
-	UserId               uuid.UUID `json:"user_id"`
+	UserID               uuid.UUID `json:"user_id"`
 	UserEmail            string    `json:"user_email"`
 	Brand                string    `json:"brand"`
 	Model                string    `json:"model"`

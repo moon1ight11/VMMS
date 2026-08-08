@@ -3,7 +3,6 @@ package server
 import (
 	"api-gateway/internal/config"
 	"api-gateway/internal/delivery/graph/generated"
-	"api-gateway/internal/delivery/jwt"
 	"api-gateway/internal/delivery/middleware"
 	"api-gateway/pkg/logger"
 	"context"
@@ -16,103 +15,87 @@ import (
 
 	"github.com/99designs/gqlgen/graphql/handler"
 	"github.com/99designs/gqlgen/graphql/playground"
-	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/trace"
 )
 
 type Server struct {
-	cfg            *config.Config
-	logger         logger.Logger
-	router         *http.ServeMux
-	handlers       map[string]http.Handler
-	tracerProvider *sdktrace.TracerProvider
-	tracer         trace.Tracer
+	cfg    *config.Config
+	logger logger.Logger
+	router *http.ServeMux
+	mw     []func(http.Handler) http.Handler
+	server *http.Server
 }
 
-func NewServer(cfg *config.Config, logger logger.Logger, tp *sdktrace.TracerProvider) *Server {
+func NewServer(cfg *config.Config, logger logger.Logger) *Server {
 	return &Server{
-		cfg:            cfg,
-		router:         http.NewServeMux(),
-		logger:         logger,
-		handlers:       make(map[string]http.Handler),
-		tracerProvider: tp,
-		tracer:         tp.Tracer(cfg.ServiceName),
+		cfg:    cfg,
+		router: http.NewServeMux(),
+		logger: logger,
 	}
 }
 
-func (s *Server) RegisterGraphQL(resolver generated.ResolverRoot, jwtService jwt.JWTInterface) {
-	// инициализируем сервер
+func (s *Server) Use(mw ...func(http.Handler) http.Handler) {
+	s.mw = append(s.mw, mw...)
+}
+
+func (s *Server) RegisterGraphQL(resolver generated.ResolverRoot, tracer trace.Tracer) {
 	srv := handler.NewDefaultServer(
 		generated.NewExecutableSchema(
 			generated.Config{Resolvers: resolver},
 		),
 	)
 
-	// применяем мидлвары
 	var finalHandler http.Handler = srv
 
 	finalHandler = middleware.CorsMiddleware(finalHandler)
-	finalHandler = middleware.TracingMiddleware(s.tracer)(finalHandler)
+	finalHandler = middleware.TracingMiddleware(tracer)(finalHandler)
 	finalHandler = middleware.ResponseWriterMiddleware(finalHandler)
-	finalHandler = middleware.AuthMiddleware(jwtService, s.cfg)(finalHandler)
 
-	// определяем ручки
-	s.handlers["/query"] = finalHandler
-	s.handlers["/playground"] = playground.Handler("GraphQL playground", "/query")
-}
-
-func (s *Server) setupRoutes() {
-	// устанавливаем роуты
-	for path, handler := range s.handlers {
-		s.router.Handle(path, handler)
+	for _, mw := range s.mw {
+		finalHandler = mw(finalHandler)
 	}
+
+	s.router.Handle("/query", finalHandler)
+	s.router.Handle("/playground", playground.Handler("GraphQL playground", "/query"))
 }
 
 func (s *Server) Start() error {
-	// устанавливаем роуты
-	s.setupRoutes()
+	addr := fmt.Sprintf("%s:%s", s.cfg.Server.Host, s.cfg.Server.Port)
 
-	// инициализируем сервер
-	server := &http.Server{
-		Addr:         fmt.Sprintf("%s:%s", s.cfg.Server.Host, s.cfg.Server.Port),
+	s.server = &http.Server{
+		Addr:         addr,
 		Handler:      s.router,
 		ReadTimeout:  s.cfg.Server.ReadTimeout,
 		WriteTimeout: s.cfg.Server.WriteTimeout,
 		IdleTimeout:  s.cfg.Server.IdleTimeout,
 	}
 
-	// регистрируем сигналы завершения
-	done := make(chan bool, 1)
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
 
-	// запуск горутины с ожиданием сигнала завершения
+	serverErr := make(chan error, 1)
 	go func() {
-		// получаем сигнал
-		<-quit
-		s.logger.Info("Server is shutting down")
-
-		// контекст с большим таймаутом чтобы все успело закрыться
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-
-		// делаем шатдаун
-		if err := server.Shutdown(ctx); err != nil {
-			s.logger.Error("Could not gracefully shutdown the server", "error", err)
+		s.logger.Info("Server starting", "addr", addr)
+		if err := s.server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			serverErr <- fmt.Errorf("server.ListenAndServe: %w", err)
 		}
-
-		// закрываем канал - обозначаем, что шатдаун случился
-		close(done)
 	}()
 
-	// запускаем сервер
-	if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-		return fmt.Errorf("error in StartServer: %w", err)
+	select {
+	case sig := <-quit:
+		s.logger.Info("Received shutdown signal", "signal", sig.String())
+	case err := <-serverErr:
+		return err
 	}
-	s.logger.Info("Server starting successfull")
 
-	// если пришел сигнал, что был шатдаун - рапортуем, что все
-	<-done
-	s.logger.Info("Server stopped successfull")
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	if err := s.server.Shutdown(ctx); err != nil {
+		s.logger.Error("Server forced to shutdown", "error", err)
+		return fmt.Errorf("server.Shutdown: %w", err)
+	}
+
+	s.logger.Info("Server stopped")
 	return nil
 }

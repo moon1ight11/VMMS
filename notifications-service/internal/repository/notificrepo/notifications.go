@@ -14,9 +14,8 @@ type NotificationRepo struct {
 }
 
 func NewNotificationRepo(basePath string, logger logger.Logger) (*NotificationRepo, error) {
-	// для уведомлений создаем директорию
 	if err := os.MkdirAll(basePath, 0755); err != nil {
-		return nil, fmt.Errorf("failed to create storage directory: %w", err)
+		return nil, fmt.Errorf("repo.Notification.New: %w", err)
 	}
 
 	return &NotificationRepo{

@@ -17,26 +17,30 @@ import (
 )
 
 type Config struct {
-	ServiceName     string
-	Environment     string
-	SampleRate      float64
-	JaegerEndpoint  string
-	ExtraAttributes map[string]string
+	ServiceName    string
+	Environment    string
+	SampleRate     float64
+	JaegerEndpoint string
 }
 
 func InitTracer(ctx context.Context, cfg Config) (*sdktrace.TracerProvider, error) {
-	// соединяемся с джагер
+	if cfg.SampleRate == 0 {
+		cfg.SampleRate = 0.1
+	}
+	if cfg.JaegerEndpoint == "" {
+		cfg.JaegerEndpoint = "localhost:4317"
+	}
+
 	conn, err := grpc.NewClient(cfg.JaegerEndpoint,
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
 	)
 	if err != nil {
-		return nil, fmt.Errorf("failed to create gRPC connection: %w", err)
+		return nil, fmt.Errorf("tracing.Init: %w", err)
 	}
 
-	// создаем экспортера
 	exporter, err := otlptracegrpc.New(ctx, otlptracegrpc.WithGRPCConn(conn))
 	if err != nil {
-		return nil, fmt.Errorf("failed to create exporter: %w", err)
+		return nil, fmt.Errorf("tracing.Init: %w", err)
 	}
 
 	sampler := sdktrace.ParentBased(sdktrace.TraceIDRatioBased(cfg.SampleRate))
@@ -45,9 +49,6 @@ func InitTracer(ctx context.Context, cfg Config) (*sdktrace.TracerProvider, erro
 		semconv.ServiceName(cfg.ServiceName),
 		attribute.String("environment", cfg.Environment),
 	}
-	for k, v := range cfg.ExtraAttributes {
-		attrs = append(attrs, attribute.String(k, v))
-	}
 
 	res, err := resource.New(ctx,
 		resource.WithAttributes(attrs...),
@@ -55,10 +56,9 @@ func InitTracer(ctx context.Context, cfg Config) (*sdktrace.TracerProvider, erro
 		resource.WithOSType(),
 	)
 	if err != nil {
-		return nil, fmt.Errorf("failed to create resource: %w", err)
+		return nil, fmt.Errorf("tracing.Init: %w", err)
 	}
 
-	// создаем трес-провайдер
 	tp := sdktrace.NewTracerProvider(
 		sdktrace.WithBatcher(exporter,
 			sdktrace.WithBatchTimeout(5*time.Second),
@@ -68,7 +68,6 @@ func InitTracer(ctx context.Context, cfg Config) (*sdktrace.TracerProvider, erro
 		sdktrace.WithResource(res),
 	)
 
-	// устанавливаем глобальный пропагатор
 	otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator(
 		propagation.TraceContext{},
 		propagation.Baggage{},

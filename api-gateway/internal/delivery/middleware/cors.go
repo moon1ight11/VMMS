@@ -1,8 +1,9 @@
 package middleware
 
 import (
-	"github.com/gorilla/handlers"
 	"net/http"
+
+	"github.com/gorilla/handlers"
 )
 
 func CorsMiddleware(next http.Handler) http.Handler {

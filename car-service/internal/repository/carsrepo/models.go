@@ -6,10 +6,9 @@ import (
 	"github.com/google/uuid"
 )
 
-// модель авто в БД
 type Car struct {
-	Id                   uuid.UUID
-	UserId               uuid.UUID
+	ID                   uuid.UUID
+	UserID               uuid.UUID
 	Brand                string
 	Model                string
 	Year                 int

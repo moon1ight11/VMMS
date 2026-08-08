@@ -1,50 +1,62 @@
 package app
 
 import (
-	"log"
+	"context"
+	"fmt"
 	"notifications-service/internal/config"
 	"notifications-service/internal/delivery/notifichandlers"
 	"notifications-service/internal/repository/notificrepo"
 	"notifications-service/internal/usecases/notificservices"
 	"notifications-service/pkg/logger"
+	"notifications-service/pkg/tracing"
+
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 )
 
-type Dependencies struct {
+type dependencies struct {
 	Logger          logger.Logger
 	NotificRepo     *notificrepo.NotificationRepo
 	NotificService  *notificservices.Notificservice
 	Notifichandlers *notifichandlers.Notificationshandlers
 	Router          *notifichandlers.Router
+	TracerProvider  *sdktrace.TracerProvider
 }
 
-func NewDeps(cfg *config.Config) *Dependencies {
-	// инициализируем логгер
-	logger, err := logger.NewLogger(cfg.Logger, cfg.ServiceName)
+func Initialize(cfg *config.Config) (*dependencies, error) {
+	log, err := logger.NewLogger(cfg.Logger, cfg.ServiceName)
 	if err != nil {
-		log.Fatalf("Failed to load logger: %v", err)
+		return nil, fmt.Errorf("app.Initialize: %w", err)
 	}
 
-	// инициализируем репозиторий
-	notificRepo, err := notificrepo.NewNotificationRepo(cfg.NotificPath, logger)
+	tp, err := tracing.InitTracer(context.Background(), tracing.Config{
+		ServiceName:    cfg.ServiceName,
+		Environment:    cfg.Environment,
+		SampleRate:     cfg.Tracing.SampleRate,
+		JaegerEndpoint: fmt.Sprintf("%s:%s", cfg.Tracing.Host, cfg.Tracing.Port),
+	})
 	if err != nil {
-		log.Fatalf("Failed to create file storage: %v", err)
+		return nil, fmt.Errorf("app.Initialize: %w", err)
+	}
+	tracer := tp.Tracer(cfg.ServiceName)
+
+	notificRepo, err := notificrepo.NewNotificationRepo(cfg.NotificPath, log)
+	if err != nil {
+		return nil, fmt.Errorf("app.Initialize: %w", err)
 	}
 
-	// инициализируем сервисы
-	notificService := notificservices.NewNotificService(notificRepo, logger)
+	notificService := notificservices.NewNotificService(notificRepo, log)
 
-	// инициализируем слой доставки
-	notificHandler := notifichandlers.NewNotificHandler(notificService, logger)
+	notificHandler := notifichandlers.NewNotificHandler(notificService, log, tracer)
 
-	// инициализируем роутер и роуты
-	router := notifichandlers.NewRouter(notificHandler, cfg)
+	router := notifichandlers.NewRouter(notificHandler, cfg, tracer)
 	router.Init()
 
-	return &Dependencies{
-		Logger:          logger,
+	return &dependencies{
+		Logger:          log,
 		NotificRepo:     notificRepo,
 		NotificService:  notificService,
 		Notifichandlers: notificHandler,
 		Router:          router,
-	}
+		TracerProvider:  tp,
+	}, nil
 }

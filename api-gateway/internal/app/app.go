@@ -11,42 +11,30 @@ import (
 	"api-gateway/pkg/logger"
 	"api-gateway/pkg/tracing"
 	"context"
-	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 )
 
-type Dependencies struct {
+type dependencies struct {
 	Config          *config.Config
 	Logger          logger.Logger
-	DB              *sql.DB
+	DB              *usersrepo.DataBase
 	Grpc            *carsrepo.GRPCClient
-	UserRepo        *usersrepo.UserRepo
-	UserService     *userusecases.UserUsecase
-	AutoService     *autousecases.AutoUsecase
 	JWTService      *jwt.JWT
 	GraphQLResolver *resolver.Resolver
 	TracerProvider  *sdktrace.TracerProvider
 }
 
-// инициализация зависимостей
-func Initialize() (*Dependencies, error) {
-	// загружаем конфигурацию
-	cfg, err := config.Load()
+func Initialize(cfg *config.Config) (*dependencies, error) {
+	log, err := logger.NewLogger(cfg)
 	if err != nil {
-		return nil, fmt.Errorf("error in AppInit: %w", err)
+		return nil, fmt.Errorf("app.Initialize: %w", err)
 	}
+	log.Info("Logger initialized")
 
-	// инициализируем логгер
-	logger, err := logger.NewLogger(cfg)
-	if err != nil {
-		return nil, fmt.Errorf("error in AppInit: %w", err)
-	}
-	logger.Info("Logger is started")
-
-	// инициализируем трассировку
 	tp, err := tracing.InitTracer(context.Background(), tracing.Config{
 		ServiceName:    cfg.ServiceName,
 		Environment:    cfg.Environment,
@@ -54,100 +42,84 @@ func Initialize() (*Dependencies, error) {
 		JaegerEndpoint: fmt.Sprintf("%s:%s", cfg.Tracing.Host, cfg.Tracing.Port),
 	})
 	if err != nil {
-		return nil, fmt.Errorf("error in AppInit: %w", err)
+		return nil, fmt.Errorf("app.Initialize: %w", err)
 	}
 	tracer := tp.Tracer(cfg.ServiceName)
-	logger.Info("Tracer initialized successfully")
+	log.Info("Tracer initialized")
 
-	// инициализируем БД
 	db, err := usersrepo.NewStorage(cfg)
 	if err != nil {
-		return nil, fmt.Errorf("error in AppInit: %w", err)
+		return nil, fmt.Errorf("app.Initialize: %w", err)
 	}
-	logger.Info("DataBase init successfull")
+	log.Info("Database initialized")
 
-	// применяем миграции
-	err = db.UpMigrations()
+	if err := db.UpMigrations(); err != nil {
+		return nil, fmt.Errorf("app.Initialize: %w", err)
+	}
+	log.Info("Migrations applied")
+
+	grpcClient, err := carsrepo.NewGRPCClient(cfg, log, tracer)
 	if err != nil {
-		return nil, fmt.Errorf("error in AppInit: %w", err)
+		return nil, fmt.Errorf("app.Initialize: %w", err)
 	}
-	logger.Info("Migraitions upped successfull")
+	log.Info("gRPC client initialized")
 
-	// инициализация grpc
-	grpc, err := carsrepo.NewGRPCClient(cfg, logger, tracer)
-	if err != nil {
-		return nil, fmt.Errorf("error in AppInit: %w", err)
-	}
-	logger.Info("GRPC initialized successful")
-
-	// инициализация репозитория
 	userRepo := usersrepo.NewUsersRepo(db, tracer)
-	logger.Info("Repo-layer init successfull")
+	log.Info("Repositories initialized")
 
-	// инициализация сервисов
 	jwtService := jwt.NewJWTManager(cfg)
 	userService := userusecases.NewUserUsecase(userRepo, jwtService, tracer)
-	autoService := autousecases.NewAutoUsecase(grpc, tracer)
-	logger.Info("Service-layer init successfull")
+	autoService := autousecases.NewAutoUsecase(grpcClient, tracer)
+	log.Info("Services initialized")
 
-	// инициализация резолвера
 	graphQLResolver := resolver.NewResolver(
 		cfg,
-		logger,
+		log,
 		jwtService,
 		userService,
 		autoService,
 		tracer,
 	)
-	logger.Info("GraphQl init successfull")
+	log.Info("GraphQL resolver initialized")
 
-	return &Dependencies{
+	return &dependencies{
 		Config:          cfg,
-		Logger:          logger,
-		DB:              db.DB,
-		UserRepo:        userRepo,
-		Grpc:            grpc,
-		UserService:     userService,
-		AutoService:     autoService,
+		Logger:          log,
+		DB:              db,
+		Grpc:            grpcClient,
 		JWTService:      jwtService,
 		GraphQLResolver: graphQLResolver,
 		TracerProvider:  tp,
 	}, nil
 }
 
-// закрытие всех зависимостей
-func (d *Dependencies) Close() error {
+func (d *dependencies) Close() error {
 	var errs []error
 
-	// пробуем закрыть бд
 	if d.DB != nil {
 		if err := d.DB.Close(); err != nil {
-			errs = append(errs, err)
+			errs = append(errs, fmt.Errorf("db close: %w", err))
 		}
 	}
 
-	// пробуем закрыть грпс
 	if d.Grpc != nil {
 		if err := d.Grpc.Close(); err != nil {
-			errs = append(errs, err)
+			errs = append(errs, fmt.Errorf("grpc close: %w", err))
 		}
 	}
 
-	// пробуем закрыть трейсер
 	if d.TracerProvider != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
 		if err := d.TracerProvider.Shutdown(ctx); err != nil {
-			errs = append(errs, err)
+			errs = append(errs, fmt.Errorf("tracer shutdown: %w", err))
 		}
 	}
 
-	// если были ошибки - высвечиваем
 	if len(errs) > 0 {
-		return fmt.Errorf("errors in closing dependencies: %v", errs)
+		return fmt.Errorf("app.Close: %w", errors.Join(errs...))
 	}
 
-	d.Logger.Info("Dependencies closed successfully")
-
+	d.Logger.Info("Dependencies closed")
 	return nil
 }

@@ -3,17 +3,15 @@ package logger
 import (
 	"gopkg.in/natefinch/lumberjack.v2"
 	"log/slog"
+	"notifications-service/internal/config"
 	"os"
 	"path/filepath"
-	"notifications-service/internal/config"
 )
 
 type appLogger struct {
 	*slog.Logger
-	serviceName string
 }
 
-// конструктор логгера
 func NewLogger(cfg config.LoggerConfig, serviceName string) (Logger, error) {
 	var level slog.Level
 	switch cfg.Level {
@@ -46,14 +44,11 @@ func NewLogger(cfg config.LoggerConfig, serviceName string) (Logger, error) {
 		AddSource: true,
 	}
 
-	var handler slog.Handler
-	handler = slog.NewTextHandler(lumberjackLogger, opts)
+	handler := slog.NewTextHandler(lumberjackLogger, opts)
 
-	logger := slog.New(handler)
-	slog.SetDefault(logger)
+	logger := slog.New(handler).With("service", serviceName)
 
 	return &appLogger{
-		Logger:      logger,
-		serviceName: serviceName,
+		Logger: logger,
 	}, nil
 }

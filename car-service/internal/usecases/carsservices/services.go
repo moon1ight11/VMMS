@@ -11,78 +11,72 @@ import (
 	"go.opentelemetry.io/otel/codes"
 )
 
-// добавление авто
 func (c *AutoUsecase) AddCar(
 	ctx context.Context,
-	userId uuid.UUID,
+	userID uuid.UUID,
 	userEmail string,
 	brand, model string,
 	year, mileage, lastOilChangeMileage int,
 ) (*domain.Car, error) {
-	// создаем начальный спан для юзкейса
-	ctx, span := c.tracer.Start(ctx, "Usecase.AddCar")
+	ctx, span := c.tracer.Start(ctx, "usecase.Cars.AddCar")
 	defer span.End()
 
-	// валидация входных данных
 	if brand == "" {
-		span.RecordError(fmt.Errorf("error in AddCarUsecase: brand is empty"))
-		span.SetStatus(codes.Error, fmt.Errorf("error in AddCarUsecase: brand is empty").Error())
-		return nil, fmt.Errorf("error in AddCarUsecase: brand is empty")
+		err := fmt.Errorf("brand is empty")
+		span.RecordError(err)
+		span.SetStatus(codes.Error, err.Error())
+		return nil, fmt.Errorf("usecase.Cars.AddCar: %w", err)
 	}
 	if model == "" {
-		span.RecordError(fmt.Errorf("error in AddCarUsecase: model is empty"))
-		span.SetStatus(codes.Error, fmt.Errorf("error in AddCarUsecase: model is empty").Error())
-		return nil, fmt.Errorf("error in AddCarUsecase: model is empty")
+		err := fmt.Errorf("model is empty")
+		span.RecordError(err)
+		span.SetStatus(codes.Error, err.Error())
+		return nil, fmt.Errorf("usecase.Cars.AddCar: %w", err)
 	}
 	if year <= 0 {
-		span.RecordError(fmt.Errorf("error in AddCarUsecase: year is empty"))
-		span.SetStatus(codes.Error, fmt.Errorf("error in AddCarUsecase: year is empty").Error())
-		return nil, fmt.Errorf("error in AddCarUsecase: year is empty or negative")
+		err := fmt.Errorf("year is empty or negative")
+		span.RecordError(err)
+		span.SetStatus(codes.Error, err.Error())
+		return nil, fmt.Errorf("usecase.Cars.AddCar: %w", err)
 	}
 	if mileage <= 0 {
-		span.RecordError(fmt.Errorf("error in AddCarUsecase: mileage is empty"))
-		span.SetStatus(codes.Error, fmt.Errorf("error in AddCarUsecase: mileage is empty").Error())
-		return nil, fmt.Errorf("error in AddCarUsecase: mileage is empty or negative")
+		err := fmt.Errorf("mileage is empty or negative")
+		span.RecordError(err)
+		span.SetStatus(codes.Error, err.Error())
+		return nil, fmt.Errorf("usecase.Cars.AddCar: %w", err)
 	}
 	if lastOilChangeMileage <= 0 {
-		span.RecordError(fmt.Errorf("error in AddCarUsecase: lastOilChangeMileage is empty"))
-		span.SetStatus(codes.Error, fmt.Errorf("error in AddCarUsecase: lastOilChangeMileage is empty").Error())
-		return nil, fmt.Errorf("error in AddCarUsecase: lastOilChangeMileage is empty or negative")
+		err := fmt.Errorf("lastOilChangeMileage is empty or negative")
+		span.RecordError(err)
+		span.SetStatus(codes.Error, err.Error())
+		return nil, fmt.Errorf("usecase.Cars.AddCar: %w", err)
 	}
 
-	// начинаем транзакцию
-	tx, err := c.outboxrepo.DB.BeginTx(ctx, &sql.TxOptions{
+	tx, err := c.carsRepo.BeginTx(ctx, &sql.TxOptions{
 		Isolation: sql.LevelReadCommitted,
 	})
 	if err != nil {
 		span.RecordError(err)
 		span.SetStatus(codes.Error, err.Error())
-		return nil, err
+		return nil, fmt.Errorf("usecase.Cars.AddCar: %w", err)
 	}
 	defer tx.Rollback()
 
-	// добавление авто в репозиторий с автомобилями
-	carId, err := c.carsRepo.CreateCar(ctx, tx, brand, model, year, mileage, lastOilChangeMileage, userId)
+	carID, err := c.carsRepo.CreateCar(ctx, tx, brand, model, year, mileage, lastOilChangeMileage, userID)
 	if err != nil {
-		span.RecordError(err)
-		span.SetStatus(codes.Error, err.Error())
-		return nil, fmt.Errorf("error in AddCarUsecase: %w", err)
+		return nil, err
 	}
 
-	// получаем машмну по айди
-	car, err := c.carsRepo.GetOneCarWTX(ctx, tx, carId, userId)
+	car, err := c.carsRepo.GetOneCarWTX(ctx, tx, carID, userID)
 	if err != nil {
-		span.RecordError(err)
-		span.SetStatus(codes.Error, err.Error())
-		return nil, fmt.Errorf("error in AddCarUsecase: %w", err)
+		return nil, err
 	}
 
-	// собираем событие
 	event := domain.NotificationEvent{
-		Type: "car_added",
+		Type: domain.EventTypeCarAdded,
 		Car: domain.Car{
-			Id:                   car.Id,
-			UserId:               car.UserId,
+			ID:                   car.ID,
+			UserID:               car.UserID,
 			Brand:                car.Brand,
 			Model:                car.Model,
 			Year:                 car.Year,
@@ -94,107 +88,79 @@ func (c *AutoUsecase) AddCar(
 		CreatedAt: time.Now(),
 	}
 
-	// добавляем событие в аутбокс репозиторий
-	err = c.outboxrepo.Save(ctx, event, tx)
-	if err != nil {
-		span.RecordError(err)
-		span.SetStatus(codes.Error, err.Error())
-		return nil, fmt.Errorf("error in AddCarUsecase: %w", err)
+	if err := c.outboxRepo.Save(ctx, event, tx); err != nil {
+		return nil, err
 	}
 
-	// делаем коммит
 	if err := tx.Commit(); err != nil {
 		span.RecordError(err)
 		span.SetStatus(codes.Error, err.Error())
-		return nil, fmt.Errorf("error in AddCarUsecase: %w", err)
+		return nil, fmt.Errorf("usecase.Cars.AddCar: %w", err)
 	}
 
-	// возврат модели авто
 	return car, nil
 }
 
-// получение одного авто
-func (c *AutoUsecase) GetOneCar(ctx context.Context, userId uuid.UUID, carId uuid.UUID) (*domain.Car, error) {
-	// создаем начальный спан для юзкейса
-	ctx, span := c.tracer.Start(ctx, "Usecase.GetOneCar")
+func (c *AutoUsecase) GetOneCar(ctx context.Context, userID uuid.UUID, carID uuid.UUID) (*domain.Car, error) {
+	ctx, span := c.tracer.Start(ctx, "usecase.Cars.GetOneCar")
 	defer span.End()
 
-	// получение авто из репо
-	car, err := c.carsRepo.GetOneCar(ctx, carId, userId)
+	car, err := c.carsRepo.GetOneCar(ctx, carID, userID)
 	if err != nil {
-		span.RecordError(err)
-		span.SetStatus(codes.Error, err.Error())
-		return nil, fmt.Errorf("error in GetOneCarUsecase: %w", err)
+		return nil, err
 	}
 
-	// возврат модели авто
 	return car, nil
 }
 
-// получение всех авто пользователя
-func (c *AutoUsecase) GetUsersCars(ctx context.Context, userId uuid.UUID) ([]*domain.Car, error) {
-	// создаем начальный спан для юзкейса
-	ctx, span := c.tracer.Start(ctx, "Usecase.GetUsersCars")
+func (c *AutoUsecase) GetUsersCars(ctx context.Context, userID uuid.UUID) ([]*domain.Car, error) {
+	ctx, span := c.tracer.Start(ctx, "usecase.Cars.GetUsersCars")
 	defer span.End()
 
-	// получаем список моделей из репо
-	cars, err := c.carsRepo.GetAllUserCars(ctx, userId)
+	cars, err := c.carsRepo.GetAllUserCars(ctx, userID)
 	if err != nil {
-		span.RecordError(err)
-		span.SetStatus(codes.Error, err.Error())
-		return nil, fmt.Errorf("error in GetUsersCarsUsecase: %w", err)
+		return nil, err
 	}
 
-	// возвращаем
 	return cars, nil
 }
 
-// замена масла
-func (c *AutoUsecase) UpdateLastOilChange(ctx context.Context, userId uuid.UUID, carId uuid.UUID, userEmail string, mileage int) (*domain.Car, error) {
-	// создаем начальный спан для юзкейса
-	ctx, span := c.tracer.Start(ctx, "Usecase.UpdateLastOilChange")
+func (c *AutoUsecase) UpdateLastOilChange(ctx context.Context, userID uuid.UUID, carID uuid.UUID, userEmail string, mileage int) (*domain.Car, error) {
+	ctx, span := c.tracer.Start(ctx, "usecase.Cars.UpdateLastOilChange")
 	defer span.End()
 
-	// создаем транзакцию
-	tx, err := c.outboxrepo.DB.BeginTx(ctx, &sql.TxOptions{
+	tx, err := c.carsRepo.BeginTx(ctx, &sql.TxOptions{
 		Isolation: sql.LevelReadCommitted,
 	})
 	if err != nil {
 		span.RecordError(err)
 		span.SetStatus(codes.Error, err.Error())
-		return nil, err
+		return nil, fmt.Errorf("usecase.Cars.UpdateLastOilChange: %w", err)
 	}
 	defer tx.Rollback()
 
-	// получаем машину из бд
-	car, err := c.carsRepo.GetOneCarWTX(ctx, tx, carId, userId)
+	car, err := c.carsRepo.GetOneCarWTX(ctx, tx, carID, userID)
 	if err != nil {
-		span.RecordError(err)
-		span.SetStatus(codes.Error, err.Error())
-		return nil, fmt.Errorf("error in UpdateLastOilChangeUsecase: %w", err)
+		return nil, err
 	}
 
-	// проверяем, чтобы текущий пробег был больше того что пришел
 	if mileage < car.Mileage {
-		span.RecordError(fmt.Errorf("error in UpdateLastOilChangeUsecase: mileage less than must be"))
-		span.SetStatus(codes.Error, fmt.Errorf("error in UpdateLastOilChangeUsecase: mileage less than must be").Error())
-		return nil, fmt.Errorf("error in UpdateLastOilChangeUsecase: mileage less than must be")
-	}
-
-	// обновляем пробег
-	car, err = c.carsRepo.UpdateLastOilChange(ctx, tx, carId, userId, mileage)
-	if err != nil {
+		err := fmt.Errorf("mileage less than current")
 		span.RecordError(err)
 		span.SetStatus(codes.Error, err.Error())
-		return nil, fmt.Errorf("error in UpdateLastOilChangeUsecase: %w", err)
+		return nil, fmt.Errorf("usecase.Cars.UpdateLastOilChange: %w", err)
 	}
 
-	// собираем событие
+	car, err = c.carsRepo.UpdateLastOilChange(ctx, tx, carID, userID, mileage)
+	if err != nil {
+		return nil, err
+	}
+
 	event := domain.NotificationEvent{
-		Type: "oil_changed",
+		Type: domain.EventTypeOilChanged,
 		Car: domain.Car{
-			Id:                   car.Id,
-			UserId:               car.UserId,
+			ID:                   car.ID,
+			UserID:               car.UserID,
 			Brand:                car.Brand,
 			Model:                car.Model,
 			Year:                 car.Year,
@@ -205,20 +171,15 @@ func (c *AutoUsecase) UpdateLastOilChange(ctx context.Context, userId uuid.UUID,
 		UserEmail: userEmail,
 		CreatedAt: time.Now(),
 	}
-	
-	// отправляем событие в аутбокс репозторий
-	err = c.outboxrepo.Save(ctx, event, tx)
-	if err != nil {
-		span.RecordError(err)
-		span.SetStatus(codes.Error, err.Error())
-		return nil, fmt.Errorf("error in UpdateLastOilChangeUsecase: %w", err)
+
+	if err := c.outboxRepo.Save(ctx, event, tx); err != nil {
+		return nil, err
 	}
 
-	// коммитим
 	if err := tx.Commit(); err != nil {
 		span.RecordError(err)
 		span.SetStatus(codes.Error, err.Error())
-		return nil, fmt.Errorf("error in UpdateLastOilChangeUsecase: %w", err)
+		return nil, fmt.Errorf("usecase.Cars.UpdateLastOilChange: %w", err)
 	}
 
 	return car, nil

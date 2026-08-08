@@ -1,26 +1,25 @@
 package carsservices
 
 import (
-	"car-service/internal/repository/carsrepo"
-	"car-service/internal/repository/outboxrepo"
+	"car-service/internal/domain"
 
 	"go.opentelemetry.io/otel/trace"
 )
 
 type AutoUsecase struct {
-	carsRepo    *carsrepo.CarsRepo
-	outboxrepo  *outboxrepo.OutboxRepo
-	tracer      trace.Tracer
+	carsRepo   domain.CarsRepository
+	outboxRepo domain.OutboxRepository
+	tracer     trace.Tracer
 }
 
 func NewAutoUsecase(
-	carsRepo *carsrepo.CarsRepo,
-	outboxrepo *outboxrepo.OutboxRepo,
+	carsRepo domain.CarsRepository,
+	outboxRepo domain.OutboxRepository,
 	tracer trace.Tracer,
 ) *AutoUsecase {
 	return &AutoUsecase{
-		carsRepo:    carsRepo,
-		outboxrepo:  outboxrepo,
-		tracer:      tracer,
+		carsRepo:   carsRepo,
+		outboxRepo: outboxRepo,
+		tracer:     tracer,
 	}
 }

@@ -8,7 +8,7 @@ import (
 
 // модель пользователя в БД
 type User struct {
-	Id        uuid.UUID
+	ID        uuid.UUID
 	Name      string
 	Email     string
 	PassHash  string

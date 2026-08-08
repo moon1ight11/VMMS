@@ -1,20 +1,19 @@
 package outboxservices
 
 import (
-	"car-service/internal/repository/notificationsrepo"
-	"car-service/internal/repository/outboxrepo"
+	"car-service/internal/domain"
 	"car-service/pkg/logger"
 )
 
 type OutboxWorker struct {
-	outboxRepo  *outboxrepo.OutboxRepo
-	notificRepo *notificationsrepo.NotificationClient
+	outboxRepo  domain.OutboxRepository
+	notificRepo domain.NotificationRepository
 	logger      logger.Logger
 }
 
 func NewOutboxWorker(
-	outboxRepo *outboxrepo.OutboxRepo,
-	notificRepo *notificationsrepo.NotificationClient,
+	outboxRepo domain.OutboxRepository,
+	notificRepo domain.NotificationRepository,
 	logger logger.Logger,
 ) *OutboxWorker {
 	return &OutboxWorker{

@@ -1,19 +1,19 @@
 package autousecases
 
 import (
-	"api-gateway/internal/repository/carsrepo"
+	"api-gateway/internal/domain"
 
 	"go.opentelemetry.io/otel/trace"
 )
 
 type AutoUsecase struct {
-	grpcClient *carsrepo.GRPCClient
-	tracer     trace.Tracer
+	autoRepo domain.AutoRepository
+	tracer   trace.Tracer
 }
 
-func NewAutoUsecase(grpcClient *carsrepo.GRPCClient, tracer trace.Tracer) *AutoUsecase {
+func NewAutoUsecase(autoRepo domain.AutoRepository, tracer trace.Tracer) *AutoUsecase {
 	return &AutoUsecase{
-		grpcClient: grpcClient,
-		tracer:     tracer,
+		autoRepo: autoRepo,
+		tracer:   tracer,
 	}
 }

@@ -2,13 +2,14 @@ package domain
 
 import (
 	"encoding/json"
-	"github.com/google/uuid"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 type Car struct {
-	Id                   uuid.UUID `json:"id"`
-	UserId               uuid.UUID `json:"user_id"`
+	ID                   uuid.UUID `json:"id"`
+	UserID               uuid.UUID `json:"user_id"`
 	Brand                string    `json:"brand"`
 	Model                string    `json:"model"`
 	Year                 int       `json:"year"`
@@ -18,10 +19,10 @@ type Car struct {
 }
 
 type NotificationEvent struct {
-	Type         string            `json:"type"`
-	UserEmail    string            `json:"user_email"`
-	Car          Car               `json:"car"`
-	CreatedAt    time.Time         `json:"created_at"`
+	Type      string    `json:"type"`
+	UserEmail string    `json:"user_email"`
+	Car       Car       `json:"car"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
 type OutboxMessage struct {
@@ -37,11 +38,12 @@ type OutboxMessage struct {
 }
 
 const (
-	StatusSent    = "sent"
-	StatusFailed  = "failed"
+	OutboxStatusPending = "pending"
+	OutboxStatusSent    = "sent"
+	OutboxStatusFailed  = "failed"
 )
 
 const (
-	NotificTypeCarRegistered = "car_registered"
-	NotificTypeOilChange     = "oil_change"
+	EventTypeCarAdded   = "car_added"
+	EventTypeOilChanged = "oil_changed"
 )

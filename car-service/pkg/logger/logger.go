@@ -10,10 +10,8 @@ import (
 
 type appLogger struct {
 	*slog.Logger
-	serviceName string
 }
 
-// конструктор логгера
 func NewLogger(cfg *config.Config) (Logger, error) {
 	var level slog.Level
 	switch cfg.Logger.Level {
@@ -46,14 +44,11 @@ func NewLogger(cfg *config.Config) (Logger, error) {
 		AddSource: true,
 	}
 
-	var handler slog.Handler
-	handler = slog.NewTextHandler(lumberjackLogger, opts)
+	handler := slog.NewTextHandler(lumberjackLogger, opts)
 
-	logger := slog.New(handler)
-	slog.SetDefault(logger)
+	logger := slog.New(handler).With("service", cfg.ServiceName)
 
 	return &appLogger{
-		Logger:      logger,
-		serviceName: cfg.ServiceName,
+		Logger: logger,
 	}, nil
 }

@@ -39,6 +39,7 @@ type JWTConfig struct {
 	ExpiresHours int    `mapstructure:"expires_hours"`
 	TokenName    string `mapstructure:"token_name"`
 	TokenMaxAge  int    `mapstructure:"token_max_age"`
+	SecureCookie bool   `mapstructure:"secure_cookie"`
 }
 
 // конфигурация grpc

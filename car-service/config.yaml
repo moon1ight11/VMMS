@@ -11,7 +11,7 @@ database:
 
 notifications:
   host: "http://localhost"
-  port: "8085" 
+  port: "8085"
 
 logger:
   level: "debug"

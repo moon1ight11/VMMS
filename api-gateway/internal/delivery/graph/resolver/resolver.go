@@ -15,7 +15,6 @@ import (
 // It serves as dependency injection for your app, add any dependencies you require
 // here.
 
-// структура резолвера
 type Resolver struct {
 	cfg          *config.Config
 	userService  domain.UserUsecaseInterface

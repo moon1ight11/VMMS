@@ -1,3 +1,7 @@
+environment: development
+service_name: notifications-service
+notific_path: ./notifications/
+
 server:
   host: "localhost"
   port: "8085"
@@ -6,3 +10,8 @@ logger:
   level: "debug"
   filepath: "logs/notifications-service.log"
   maxsize: 10
+
+tracing:
+  host: "localhost"
+  port: "4317"
+  sample_rate: 1.0

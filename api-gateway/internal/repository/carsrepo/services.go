@@ -1,179 +1,204 @@
 package carsrepo
 
 import (
-	pb "api-gateway/proto"
+	"api-gateway/internal/domain"
 	"context"
 	"fmt"
-	"strings"
 	"time"
 
+	pb "api-gateway/proto"
+
+	"github.com/google/uuid"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
-	"go.opentelemetry.io/otel/propagation"
-	"google.golang.org/grpc/metadata"
 )
 
-func (c *GRPCClient) AddCar(ctx context.Context, req *pb.AddCarRequest) (*pb.CarResponse, error) {
-	// задаем начальный спан для репозитория
-	ctx, span := c.tracer.Start(ctx, "GRPCRepo.AddCar")
+func (c *GRPCClient) AddCar(
+	ctx context.Context,
+	userID uuid.UUID,
+	userEmail, brand, model string,
+	year, mileage, lastOilChange int,
+) (*domain.Car, error) {
+	ctx, span := c.tracer.Start(ctx, "repo.GRPC.AddCar")
 	defer span.End()
 
-	// задаем кастомные атрибуты
 	span.SetAttributes(
-		attribute.String("user.id", req.UserId),
-		attribute.String("car.brand", req.Brand),
-		attribute.String("car.model", req.Model),
+		attribute.String("user.id", userID.String()),
+		attribute.String("car.brand", brand),
+		attribute.String("car.model", model),
 	)
 
-	// инжектим контекст трассировки
-	propagator := propagation.TraceContext{}
-	carrier := propagation.MapCarrier{}
-	propagator.Inject(ctx, carrier)
-
-	// готовим метаданные для отправки
-	md := metadata.New(nil)
-	for k, v := range carrier {
-		md.Set(strings.ToLower(k), v)
+	req := &pb.AddCarRequest{
+		UserId:        userID.String(),
+		UserEmail:     userEmail,
+		Brand:         brand,
+		Model:         model,
+		Year:          int32(year),
+		Mileage:       int32(mileage),
+		LastOilChange: int32(lastOilChange),
 	}
 
-	// создаем контекст с таймаутом
-	timeoutctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	timeoutctx = metadata.NewOutgoingContext(timeoutctx, md)
 
-	// отправляем запрос по грпс
-	car, err := c.client.AddCar(timeoutctx, req)
+	resp, err := c.client.AddCar(ctx, req)
 	if err != nil {
 		span.RecordError(err)
 		span.SetStatus(codes.Error, err.Error())
-		c.logger.Error("Error in AddCarGRPC", "error", err, "userId", req.UserId)
-		return nil, fmt.Errorf("error in AddCarGRPC: %w", err)
+		c.logger.Error("Failed to add car via gRPC", "userID", userID, "error", err)
+		return nil, fmt.Errorf("repo.GRPC.AddCar: %w", err)
 	}
 
-	span.SetAttributes(attribute.String("car.id", car.Id))
-	c.logger.Info("Request AddCar received from grpc", "userId", req.UserId)
+	span.SetAttributes(attribute.String("car.id", resp.Id))
+	c.logger.Info("Car added via gRPC", "userID", userID)
+
+	car, err := convertToDomain(resp)
+	if err != nil {
+		span.RecordError(err)
+		span.SetStatus(codes.Error, err.Error())
+		return nil, fmt.Errorf("repo.GRPC.AddCar: %w", err)
+	}
 
 	return car, nil
 }
 
-func (c *GRPCClient) OilChange(ctx context.Context, req *pb.OilChangeRequest) (*pb.CarResponse, error) {
-	// задаем начальный спан для репозитория
-	ctx, span := c.tracer.Start(ctx, "GRPCRepo.OilChange")
+func (c *GRPCClient) OilChange(
+	ctx context.Context,
+	carID string,
+	userID uuid.UUID,
+	userEmail string,
+	mileage int,
+) (*domain.Car, error) {
+	ctx, span := c.tracer.Start(ctx, "repo.GRPC.OilChange")
 	defer span.End()
 
-	// задаем кастомные атрибуты
 	span.SetAttributes(
-		attribute.String("car.id", req.CarId),
-		attribute.String("user.id", req.UserId),
-		attribute.Int("car.mileage", int(req.Mileage)),
+		attribute.String("car.id", carID),
+		attribute.String("user.id", userID.String()),
+		attribute.Int("car.mileage", mileage),
 	)
 
-	// инжектим контекст трассировки
-	propagator := propagation.TraceContext{}
-	carrier := propagation.MapCarrier{}
-	propagator.Inject(ctx, carrier)
-
-	// готовим метаданные для отправки
-	md := metadata.New(nil)
-	for k, v := range carrier {
-		md.Set(strings.ToLower(k), v)
+	req := &pb.OilChangeRequest{
+		CarId:     carID,
+		UserId:    userID.String(),
+		UserEmail: userEmail,
+		Mileage:   int32(mileage),
 	}
 
-	// создаем контекст с таймаутом
-	timeoutctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	timeoutctx = metadata.NewOutgoingContext(timeoutctx, md)
 
-	// отправляем запрос по грпс
-	car, err := c.client.OilChange(timeoutctx, req)
+	resp, err := c.client.OilChange(ctx, req)
 	if err != nil {
 		span.RecordError(err)
 		span.SetStatus(codes.Error, err.Error())
-		c.logger.Error("Error in OilChangerGRPC", "error", err, "userId", req.UserId)
-		return nil, fmt.Errorf("error in OilChangeGRPC: %w", err)
+		c.logger.Error("Failed to update oil change via gRPC", "userID", userID, "carID", carID, "error", err)
+		return nil, fmt.Errorf("repo.GRPC.OilChange: %w", err)
 	}
 
-	c.logger.Info("Request OilChange received from grpc", "userId", req.UserId)
+	c.logger.Info("Oil change completed via gRPC", "userID", userID, "carID", carID)
+
+	car, err := convertToDomain(resp)
+	if err != nil {
+		span.RecordError(err)
+		span.SetStatus(codes.Error, err.Error())
+		return nil, fmt.Errorf("repo.GRPC.OilChange: %w", err)
+	}
 
 	return car, nil
 }
 
-func (c *GRPCClient) GetUsersCars(ctx context.Context, req *pb.GetUsersCarsRequest) (*pb.GetUsersCarsResponse, error) {
-	// задаем начальный спан для репозитория
-	ctx, span := c.tracer.Start(ctx, "GRPCRepo.GetUsersCars")
+func (c *GRPCClient) GetUsersCars(ctx context.Context, userID uuid.UUID) ([]*domain.Car, error) {
+	ctx, span := c.tracer.Start(ctx, "repo.GRPC.GetUsersCars")
 	defer span.End()
 
-	// задаем кастомные атрибуты
-	span.SetAttributes(attribute.String("user.id", req.UserId))
+	span.SetAttributes(attribute.String("user.id", userID.String()))
 
-	// инжектим контекст трассировки
-	propagator := propagation.TraceContext{}
-	carrier := propagation.MapCarrier{}
-	propagator.Inject(ctx, carrier)
-
-	// готовим метаданные для отправки
-	md := metadata.New(nil)
-	for k, v := range carrier {
-		md.Set(strings.ToLower(k), v)
+	req := &pb.GetUsersCarsRequest{
+		UserId: userID.String(),
 	}
 
-	// контекст с таймаутом
-	timeoutctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	timeoutctx = metadata.NewOutgoingContext(timeoutctx, md)
 
-	// отправляем запрос по грпс
-	car, err := c.client.GetUsersCars(timeoutctx, req)
+	resp, err := c.client.GetUsersCars(ctx, req)
 	if err != nil {
 		span.RecordError(err)
 		span.SetStatus(codes.Error, err.Error())
-		c.logger.Error("Error in GetUsersCarsGRPC", "error", err, "userId", req.UserId)
-		return nil, fmt.Errorf("error in GetUsersCarsGRPC: %w", err)
+		c.logger.Error("Failed to get user cars via gRPC", "userID", userID, "error", err)
+		return nil, fmt.Errorf("repo.GRPC.GetUsersCars: %w", err)
 	}
 
-	span.SetAttributes(attribute.Int("response.cars.count", len(car.Cars)))
-	c.logger.Info("Request GetUsersCars received from grpc", "userId", req.UserId)
+	span.SetAttributes(attribute.Int("response.cars.count", len(resp.Cars)))
+	c.logger.Info("User cars retrieved via gRPC", "userID", userID)
+
+	cars := make([]*domain.Car, len(resp.Cars))
+	for i, pbCar := range resp.Cars {
+		cars[i], err = convertToDomain(pbCar)
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, err.Error())
+			return nil, fmt.Errorf("repo.GRPC.GetUsersCars: %w", err)
+		}
+	}
+
+	return cars, nil
+}
+
+func (c *GRPCClient) GetOneCar(ctx context.Context, carID string, userID uuid.UUID) (*domain.Car, error) {
+	ctx, span := c.tracer.Start(ctx, "repo.GRPC.GetOneCar")
+	defer span.End()
+
+	span.SetAttributes(
+		attribute.String("car.id", carID),
+		attribute.String("user.id", userID.String()),
+	)
+
+	req := &pb.GetOneCarRequest{
+		CarId:  carID,
+		UserId: userID.String(),
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+
+	resp, err := c.client.GetOneCar(ctx, req)
+	if err != nil {
+		span.RecordError(err)
+		span.SetStatus(codes.Error, err.Error())
+		c.logger.Error("Failed to get car via gRPC", "userID", userID, "carID", carID, "error", err)
+		return nil, fmt.Errorf("repo.GRPC.GetOneCar: %w", err)
+	}
+
+	c.logger.Info("Car retrieved via gRPC", "userID", userID, "carID", carID)
+
+	car, err := convertToDomain(resp)
+	if err != nil {
+		span.RecordError(err)
+		span.SetStatus(codes.Error, err.Error())
+		return nil, fmt.Errorf("repo.GRPC.GetOneCar: %w", err)
+	}
 
 	return car, nil
 }
 
-func (c *GRPCClient) GetOneCar(ctx context.Context, req *pb.GetOneCarRequest) (*pb.CarResponse, error) {
-	// задаем начальный спан для репозитория
-	ctx, span := c.tracer.Start(ctx, "GRPCRepo.GetOneCar")
-	defer span.End()
-
-	// задаем кастомные атрибуты
-	span.SetAttributes(
-		attribute.String("car.id", req.CarId),
-		attribute.String("user.id", req.UserId),
-	)
-
-	// инжектим контекст трассировки
-	propagator := propagation.TraceContext{}
-	carrier := propagation.MapCarrier{}
-	propagator.Inject(ctx, carrier)
-
-	// готовим метаданные для отправки
-	md := metadata.New(nil)
-	for k, v := range carrier {
-		md.Set(strings.ToLower(k), v)
-	}
-
-	// контекст с таймаутом
-	timeoutctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	timeoutctx = metadata.NewOutgoingContext(timeoutctx, md)
-
-	// отправляем запрос по грпс
-	car, err := c.client.GetOneCar(timeoutctx, req)
+func convertToDomain(pb *pb.CarResponse) (*domain.Car, error) {
+	id, err := uuid.Parse(pb.Id)
 	if err != nil {
-		span.RecordError(err)
-		span.SetStatus(codes.Error, err.Error())
-		c.logger.Error("Error in GetOneCarGRPC", "error", err, "userId", req.UserId)
-		return nil, fmt.Errorf("error in GetOneCarGRPC: %w", err)
+		return nil, fmt.Errorf("invalid car id: %w", err)
+	}
+	userID, err := uuid.Parse(pb.UserId)
+	if err != nil {
+		return nil, fmt.Errorf("invalid user id: %w", err)
 	}
 
-	c.logger.Info("Request GetOneCar received from grpc", "userId", req.UserId)
-
-	return car, nil
+	return &domain.Car{
+		ID:                   id,
+		UserID:               userID,
+		Brand:                pb.Brand,
+		Model:                pb.Model,
+		Year:                 int(pb.Year),
+		Mileage:              int(pb.Mileage),
+		LastOilChangeMileage: int(pb.LastOilChange),
+	}, nil
 }

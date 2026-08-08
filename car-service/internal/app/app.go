@@ -14,20 +14,18 @@ import (
 	"car-service/pkg/tracing"
 	pb "car-service/proto"
 	"context"
-	"database/sql"
+	"errors"
 	"fmt"
 	"net"
 	"time"
 
+	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"google.golang.org/grpc"
 )
 
-type Dependencies struct {
+type dependencies struct {
 	Logger         logger.Logger
-	DB             *sql.DB
-	CarsRepo       *carsrepo.CarsRepo
-	OutboxRepo     *outboxrepo.OutboxRepo
 	CarsService    domain.CarsUsecaseInterface
 	OutboxService  *outboxservices.OutboxWorker
 	GrpcServer     *grpc.Server
@@ -35,16 +33,13 @@ type Dependencies struct {
 	TracerProvider *sdktrace.TracerProvider
 }
 
-// инициализация зависимостей
-func Initialize(cfg *config.Config) (*Dependencies, error) {
-	// инициализируем логгер
-	logger, err := logger.NewLogger(cfg)
+func Initialize(cfg *config.Config) (*dependencies, error) {
+	log, err := logger.NewLogger(cfg)
 	if err != nil {
-		return nil, fmt.Errorf("error in AppInit: %w", err)
+		return nil, fmt.Errorf("app.Initialize: %w", err)
 	}
-	logger.Info("Logger init successfully")
+	log.Info("Logger initialized")
 
-	// инициализируем трассировку
 	tp, err := tracing.InitTracer(context.Background(), tracing.Config{
 		ServiceName:    cfg.ServiceName,
 		Environment:    cfg.Environment,
@@ -52,53 +47,58 @@ func Initialize(cfg *config.Config) (*Dependencies, error) {
 		JaegerEndpoint: fmt.Sprintf("%s:%s", cfg.Tracing.Host, cfg.Tracing.Port),
 	})
 	if err != nil {
-		return nil, fmt.Errorf("error in AppInit: %w", err)
+		return nil, fmt.Errorf("app.Initialize: %w", err)
 	}
 	tracer := tp.Tracer(cfg.ServiceName)
-	logger.Info("Tracer init successfully")
+	log.Info("Tracer initialized")
 
-	// инициализируем БД
 	db, err := repository.NewStorage(cfg)
 	if err != nil {
-		return nil, fmt.Errorf("error in AppInit: %w", err)
+		return nil, fmt.Errorf("app.Initialize: %w", err)
 	}
-	logger.Info("DataBase init successfully")
+	log.Info("Database initialized")
 
-	// применяем миграции
-	err = db.UpMigrations()
-	if err != nil {
-		return nil, fmt.Errorf("error in AppInit: %w", err)
+	if err := db.UpMigrations(); err != nil {
+		return nil, fmt.Errorf("app.Initialize: %w", err)
 	}
-	logger.Info("Migraitions upped successfully")
+	log.Info("Migrations applied")
 
-	// инициализация репозитория
 	carsRepo := carsrepo.NewCarsRepo(db, tracer)
 	outboxRepo := outboxrepo.NewOutboxRepo(db, tracer)
-	notificRepo := notificationsrepo.NewNotificationClient(fmt.Sprintf("%s:%s", cfg.Notifications.Host, cfg.Notifications.Port), tracer)
-	logger.Info("Repo-layer init successfully")
+	notificRepo := notificationsrepo.NewNotificationClient(
+		fmt.Sprintf("%s:%s", cfg.Notifications.Host, cfg.Notifications.Port),
+		tracer,
+	)
 
-	// инициализация сервисов
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if err := notificRepo.HealthCheck(ctx); err != nil {
+		log.Warn("Notification service health check failed", "error", err)
+	} else {
+		log.Info("Notification service is healthy")
+	}
+
+	log.Info("Repositories initialized")
+
 	carsService := carsservices.NewAutoUsecase(carsRepo, outboxRepo, tracer)
-	outboxService := outboxservices.NewOutboxWorker(outboxRepo, notificRepo, logger)
-	logger.Info("Service-layer init successfully")
+	outboxService := outboxservices.NewOutboxWorker(outboxRepo, notificRepo, log)
+	log.Info("Services initialized")
 
-	// инициализация grpc
-	grpcServer := grpc.NewServer()
-	carGrpcServer := cargrpc.NewCarGrpcServer(carsService, logger, tracer)
+	grpcServer := grpc.NewServer(
+		grpc.StatsHandler(otelgrpc.NewServerHandler()),
+	)
+	carGrpcServer := cargrpc.NewCarGrpcServer(carsService, log, tracer)
 	pb.RegisterAutoServiceServer(grpcServer, carGrpcServer)
-	logger.Info("Server started successfully")
+	log.Info("gRPC server registered")
 
-	// запускаем grpc слушателя
 	listener, err := net.Listen("tcp", cfg.GRPC.ListenerPort)
 	if err != nil {
-		return nil, fmt.Errorf("error in AppInit: %w", err)
+		return nil, fmt.Errorf("app.Initialize: %w", err)
 	}
-	logger.Info("Listener started successful", "port", cfg.GRPC.ListenerPort)
+	log.Info("Listener started", "port", cfg.GRPC.ListenerPort)
 
-	return &Dependencies{
-		DB:             db.DB,
-		Logger:         logger,
-		CarsRepo:       carsRepo,
+	return &dependencies{
+		Logger:         log,
 		CarsService:    carsService,
 		OutboxService:  outboxService,
 		TracerProvider: tp,
@@ -107,17 +107,9 @@ func Initialize(cfg *config.Config) (*Dependencies, error) {
 	}, nil
 }
 
-func (d *Dependencies) Close() error {
+func (d *dependencies) Close() error {
 	var errs []error
 
-	// пробуем закрыть бд
-	if d.DB != nil {
-		if err := d.DB.Close(); err != nil {
-			errs = append(errs, err)
-		}
-	}
-
-	// пробуем закрыть трейсер
 	if d.TracerProvider != nil {
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
@@ -126,12 +118,10 @@ func (d *Dependencies) Close() error {
 		}
 	}
 
-	// если были ошибки - высвечиваем
 	if len(errs) > 0 {
-		return fmt.Errorf("errors closing dependencies: %v", errs)
+		return fmt.Errorf("app.Close: %w", errors.Join(errs...))
 	}
 
-	d.Logger.Info("Dependencies closed successfully")
-
+	d.Logger.Info("Dependencies closed")
 	return nil
 }

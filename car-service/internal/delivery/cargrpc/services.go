@@ -3,51 +3,28 @@ package cargrpc
 import (
 	pb "car-service/proto"
 	"context"
-	"strings"
 
 	"github.com/google/uuid"
-	otelcodes "go.opentelemetry.io/otel/codes"
-	"go.opentelemetry.io/otel/propagation"
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/metadata"
+	"go.opentelemetry.io/otel/codes"
+	gcodes "google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
 
-// реализация метода добавления автомобиля
 func (s *CarGrpcServer) AddCar(ctx context.Context, req *pb.AddCarRequest) (*pb.CarResponse, error) {
-	// извлекаем и приводим в правильное состояние трейс-контекста
-	if md, ok := metadata.FromIncomingContext(ctx); ok {
-		carrier := propagation.MapCarrier{}
-		for k, v := range md {
-			carrier[strings.ToLower(k)] = v[0]
-		}
-
-		propagator := propagation.TraceContext{}
-		ctx = propagator.Extract(ctx, carrier)
-	}
-
-	// создаем начальный спан для слоя доставки
-	ctx, span := s.tracer.Start(ctx, "GRPCServ.AddCar")
+	ctx, span := s.tracer.Start(ctx, "grpc.Cars.AddCar")
 	defer span.End()
 
-	// логируем, что запрос пришел
-	s.logger.Info("Received AddCar request", "userId", req.UserId)
+	s.logger.Info("Received AddCar request", "userID", req.UserId)
 
-	// переводим id в правильный формат
-	userIdUUid, err := uuid.Parse(req.UserId)
+	userID, err := uuid.Parse(req.UserId)
 	if err != nil {
-		span.RecordError(err)
-		span.SetStatus(otelcodes.Error, err.Error())
-		s.logger.Error("Error in AddCarGrpc",
-			"userId", req.UserId,
-			"error", err)
-		return nil, status.Errorf(codes.InvalidArgument, "error in AddCarGrpc: %v", err)
+		s.logger.Error("Invalid userID in AddCar", "userID", req.UserId, "error", err)
+		return nil, status.Errorf(gcodes.InvalidArgument, "invalid user_id")
 	}
 
-	// отправляем данные в сервис, получаем обратно машину
 	car, err := s.carService.AddCar(
 		ctx,
-		userIdUUid,
+		userID,
 		req.UserEmail,
 		req.Brand, req.Model,
 		int(req.Year),
@@ -56,20 +33,16 @@ func (s *CarGrpcServer) AddCar(ctx context.Context, req *pb.AddCarRequest) (*pb.
 	)
 	if err != nil {
 		span.RecordError(err)
-		span.SetStatus(otelcodes.Error, err.Error())
-		s.logger.Error("Error in AddCarGrpc",
-			"userId", req.UserId,
-			"error", err)
-		return nil, status.Errorf(codes.Internal, "error in AddCarGrpc: %v", err)
+		span.SetStatus(codes.Error, err.Error())
+		s.logger.Error("Failed to add car", "userID", req.UserId, "error", err)
+		return nil, status.Errorf(gcodes.Internal, "failed to add car")
 	}
 
-	// логируем что машина добавлена
-	s.logger.Info("Car added successful", "carId", car.Id.String())
+	s.logger.Info("Car added successfully", "carID", car.ID.String())
 
-	// возвращаем ответ
 	return &pb.CarResponse{
-		Id:            car.Id.String(),
-		UserId:        car.UserId.String(),
+		Id:            car.ID.String(),
+		UserId:        car.UserID.String(),
 		Brand:         car.Brand,
 		Model:         car.Model,
 		Year:          int32(car.Year),
@@ -78,61 +51,34 @@ func (s *CarGrpcServer) AddCar(ctx context.Context, req *pb.AddCarRequest) (*pb.
 	}, nil
 }
 
-// реализация метода получения одной машины
 func (s *CarGrpcServer) GetOneCar(ctx context.Context, req *pb.GetOneCarRequest) (*pb.CarResponse, error) {
-	// извлекаем и приводим в правильное состояние трейс-контекста
-	if md, ok := metadata.FromIncomingContext(ctx); ok {
-		carrier := propagation.MapCarrier{}
-		for k, v := range md {
-			carrier[strings.ToLower(k)] = v[0]
-		}
-
-		propagator := propagation.TraceContext{}
-		ctx = propagator.Extract(ctx, carrier)
-	}
-
-	// создаем начальный спан для слоя доставки
-	ctx, span := s.tracer.Start(ctx, "GRPCServ.GetOneCar")
+	ctx, span := s.tracer.Start(ctx, "grpc.Cars.GetOneCar")
 	defer span.End()
 
-	// логируем, что запрос пришел
-	s.logger.Info("Received GetOneCar request", "userId", req.UserId)
+	s.logger.Info("Received GetOneCar request", "userID", req.UserId)
 
-	// переводим id в правильный формат
-	userIdUUid, err := uuid.Parse(req.UserId)
+	userID, err := uuid.Parse(req.UserId)
 	if err != nil {
-		span.RecordError(err)
-		span.SetStatus(otelcodes.Error, err.Error())
-		s.logger.Error("Error in GetOneCarGrpc",
-			"userId", req.UserId,
-			"error", err)
-		return nil, status.Errorf(codes.InvalidArgument, "error in GetOneCarGrpc: %v", err)
+		s.logger.Error("Invalid userID in GetOneCar", "userID", req.UserId, "error", err)
+		return nil, status.Errorf(gcodes.InvalidArgument, "invalid user_id")
 	}
-	carIdUUid, err := uuid.Parse(req.CarId)
+	carID, err := uuid.Parse(req.CarId)
 	if err != nil {
-		span.RecordError(err)
-		span.SetStatus(otelcodes.Error, err.Error())
-		s.logger.Error("Error in GetOneCarGrpc",
-			"userId", req.UserId,
-			"error", err)
-		return nil, status.Errorf(codes.InvalidArgument, "error in GetOneCarGrpc: %v", err)
+		s.logger.Error("Invalid carID in GetOneCar", "carID", req.CarId, "error", err)
+		return nil, status.Errorf(gcodes.InvalidArgument, "invalid car_id")
 	}
 
-	// идем в сервис за машиной
-	car, err := s.carService.GetOneCar(ctx, userIdUUid, carIdUUid)
+	car, err := s.carService.GetOneCar(ctx, userID, carID)
 	if err != nil {
 		span.RecordError(err)
-		span.SetStatus(otelcodes.Error, err.Error())
-		s.logger.Error("Error in GetOneCarGrpc",
-			"userId", req.UserId,
-			"error", err)
-		return nil, status.Errorf(codes.Internal, "error in GetOneCarGrpc: %v", err)
+		span.SetStatus(codes.Error, err.Error())
+		s.logger.Error("Failed to get car", "userID", req.UserId, "carID", req.CarId, "error", err)
+		return nil, status.Errorf(gcodes.Internal, "failed to get car")
 	}
 
-	// возвращаем ответ
 	return &pb.CarResponse{
-		Id:            car.Id.String(),
-		UserId:        car.UserId.String(),
+		Id:            car.ID.String(),
+		UserId:        car.UserID.String(),
 		Brand:         car.Brand,
 		Model:         car.Model,
 		Year:          int32(car.Year),
@@ -141,56 +87,33 @@ func (s *CarGrpcServer) GetOneCar(ctx context.Context, req *pb.GetOneCarRequest)
 	}, nil
 }
 
-// реализация метода получения всех машин пользователя
 func (s *CarGrpcServer) GetUsersCars(ctx context.Context, req *pb.GetUsersCarsRequest) (*pb.GetUsersCarsResponse, error) {
-	// извлекаем и приводим в правильное состояние трейс-контекста
-	if md, ok := metadata.FromIncomingContext(ctx); ok {
-		carrier := propagation.MapCarrier{}
-		for k, v := range md {
-			carrier[strings.ToLower(k)] = v[0]
-		}
-
-		propagator := propagation.TraceContext{}
-		ctx = propagator.Extract(ctx, carrier)
-	}
-
-	// создаем начальный спан для слоя доставки
-	ctx, span := s.tracer.Start(ctx, "GRPCServ.GetUsersCars")
+	ctx, span := s.tracer.Start(ctx, "grpc.Cars.GetUsersCars")
 	defer span.End()
 
-	// логируем, что запрос пришел
-	s.logger.Info("Received GetUsersCars request", "userId", req.UserId)
+	s.logger.Info("Received GetUsersCars request", "userID", req.UserId)
 
-	// переводим id в правильный формат
-	userIdUUid, err := uuid.Parse(req.UserId)
+	userID, err := uuid.Parse(req.UserId)
 	if err != nil {
-		span.RecordError(err)
-		span.SetStatus(otelcodes.Error, err.Error())
-		s.logger.Error("Error in GetUsersCarsGrpc",
-			"userId", req.UserId,
-			"error", err)
-		return nil, status.Errorf(codes.InvalidArgument, "error in GetUsersCarsGrpc: %v", err)
+		s.logger.Error("Invalid userID in GetUsersCars", "userID", req.UserId, "error", err)
+		return nil, status.Errorf(gcodes.InvalidArgument, "invalid user_id")
 	}
 
-	// идем в сервис за машинами
-	cars, err := s.carService.GetUsersCars(ctx, userIdUUid)
+	cars, err := s.carService.GetUsersCars(ctx, userID)
 	if err != nil {
 		span.RecordError(err)
-		span.SetStatus(otelcodes.Error, err.Error())
-		s.logger.Error("Error in GetUsersCarsGrpc",
-			"userId", req.UserId,
-			"error", err)
-		return nil, status.Errorf(codes.Internal, "error in GetUsersCarsGrpc: %v", err)
+		span.SetStatus(codes.Error, err.Error())
+		s.logger.Error("Failed to get user cars", "userID", req.UserId, "error", err)
+		return nil, status.Errorf(gcodes.Internal, "failed to get user cars")
 	}
 
-	// конвертируем модель
 	response := &pb.GetUsersCarsResponse{
 		Cars: make([]*pb.CarResponse, 0, len(cars)),
 	}
 	for _, car := range cars {
 		response.Cars = append(response.Cars, &pb.CarResponse{
-			Id:            car.Id.String(),
-			UserId:        car.UserId.String(),
+			Id:            car.ID.String(),
+			UserId:        car.UserID.String(),
 			Brand:         car.Brand,
 			Model:         car.Model,
 			Year:          int32(car.Year),
@@ -202,64 +125,36 @@ func (s *CarGrpcServer) GetUsersCars(ctx context.Context, req *pb.GetUsersCarsRe
 	return response, nil
 }
 
-// реализация метода для замены масла
 func (s *CarGrpcServer) OilChange(ctx context.Context, req *pb.OilChangeRequest) (*pb.CarResponse, error) {
-	// извлекаем и приводим в правильное состояние трейс-контекста
-	if md, ok := metadata.FromIncomingContext(ctx); ok {
-		carrier := propagation.MapCarrier{}
-		for k, v := range md {
-			carrier[strings.ToLower(k)] = v[0]
-		}
-
-		propagator := propagation.TraceContext{}
-		ctx = propagator.Extract(ctx, carrier)
-	}
-
-	// создаем начальный спан для слоя доставки
-	ctx, span := s.tracer.Start(ctx, "GRPCServ.OilChange")
+	ctx, span := s.tracer.Start(ctx, "grpc.Cars.OilChange")
 	defer span.End()
 
-	// логируем, что запрос пришел
-	s.logger.Info("Received OilChange request", "userId", req.UserId)
+	s.logger.Info("Received OilChange request", "userID", req.UserId)
 
-	// переводим id в правильный формат
-	userIdUUid, err := uuid.Parse(req.UserId)
+	userID, err := uuid.Parse(req.UserId)
 	if err != nil {
-		span.RecordError(err)
-		span.SetStatus(otelcodes.Error, err.Error())
-		s.logger.Error("Error in OilChangeGrpc",
-			"userId", req.UserId,
-			"error", err)
-		return nil, status.Errorf(codes.InvalidArgument, "error in OilChangeGrpc: %v", err)
+		s.logger.Error("Invalid userID in OilChange", "userID", req.UserId, "error", err)
+		return nil, status.Errorf(gcodes.InvalidArgument, "invalid user_id")
 	}
-	carIdUUid, err := uuid.Parse(req.CarId)
+	carID, err := uuid.Parse(req.CarId)
 	if err != nil {
-		span.RecordError(err)
-		span.SetStatus(otelcodes.Error, err.Error())
-		s.logger.Error("Error in OilChangeGrpc",
-			"userId", req.UserId,
-			"error", err)
-		return nil, status.Errorf(codes.InvalidArgument, "error in OilChangeGrpc: %v", err)
+		s.logger.Error("Invalid carID in OilChange", "carID", req.CarId, "error", err)
+		return nil, status.Errorf(gcodes.InvalidArgument, "invalid car_id")
 	}
 
-	// передаем запрос в сервисы
-	car, err := s.carService.UpdateLastOilChange(ctx, userIdUUid, carIdUUid, req.UserEmail, int(req.Mileage))
+	car, err := s.carService.UpdateLastOilChange(ctx, userID, carID, req.UserEmail, int(req.Mileage))
 	if err != nil {
 		span.RecordError(err)
-		span.SetStatus(otelcodes.Error, err.Error())
-		s.logger.Error("Error in OilChangeGrpc",
-			"userId", req.UserId,
-			"error", err)
-		return nil, status.Errorf(codes.Internal, "error in OilChangeGrpc: %v", err)
+		span.SetStatus(codes.Error, err.Error())
+		s.logger.Error("Failed to update oil change", "userID", req.UserId, "carID", req.CarId, "error", err)
+		return nil, status.Errorf(gcodes.Internal, "failed to update oil change")
 	}
 
-	// логируем, что пробег изменился успешно
-	s.logger.Info("Oil changed successful", "carId", car.Id.String())
+	s.logger.Info("Oil change completed successfully", "carID", car.ID.String())
 
-	// возвращаем машину
 	return &pb.CarResponse{
-		Id:            car.Id.String(),
-		UserId:        car.UserId.String(),
+		Id:            car.ID.String(),
+		UserId:        car.UserID.String(),
 		Brand:         car.Brand,
 		Model:         car.Model,
 		Year:          int32(car.Year),

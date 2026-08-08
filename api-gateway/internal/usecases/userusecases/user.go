@@ -2,18 +2,18 @@ package userusecases
 
 import (
 	"api-gateway/internal/delivery/jwt"
-	"api-gateway/internal/repository/usersrepo"
+	"api-gateway/internal/domain"
 
 	"go.opentelemetry.io/otel/trace"
 )
 
 type UserUsecase struct {
-	userRepo *usersrepo.UserRepo
+	userRepo domain.UserRepository
 	jwt      jwt.JWTInterface
 	tracer   trace.Tracer
 }
 
-func NewUserUsecase(userRepo *usersrepo.UserRepo, jwt jwt.JWTInterface, tracer trace.Tracer) *UserUsecase {
+func NewUserUsecase(userRepo domain.UserRepository, jwt jwt.JWTInterface, tracer trace.Tracer) *UserUsecase {
 	return &UserUsecase{
 		userRepo: userRepo,
 		jwt:      jwt,

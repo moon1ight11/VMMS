@@ -12,13 +12,11 @@ import (
 )
 
 func main() {
-	// загружаем конфигурацию
 	cfg, err := config.Load()
 	if err != nil {
 		log.Fatalf("Failed to load config: %v", err)
 	}
 
-	// инициализация зависимостей
 	deps, err := app.Initialize(cfg)
 	if err != nil {
 		log.Fatalf("Failed to initialize application: %v", err)
@@ -30,31 +28,31 @@ func main() {
 
 	deps.OutboxService.Start(ctx)
 
-	// ГШ
 	serverErr := make(chan error, 1)
 	go func() {
 		if err := deps.GrpcServer.Serve(deps.Listener); err != nil {
-			serverErr <- fmt.Errorf("grpc serve error: %w", err)
+			serverErr <- fmt.Errorf("grpc serve: %w", err)
 		}
 	}()
 
-	// регистрируем сигналы остановки
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
 
-	// когда получаем сигнал об остановке
 	select {
 	case sig := <-quit:
-		cancel()
-		deps.Logger.Info("Received signal", "signal", sig.String())
+		deps.Logger.Info("Received shutdown signal", "signal", sig.String())
 	case err := <-serverErr:
 		deps.Logger.Error("Server error", "error", err)
 	}
 
-	// завершаем сервер в горутине
+	cancel()
+
 	stopped := make(chan struct{})
 	go func() {
 		deps.GrpcServer.GracefulStop()
 		close(stopped)
 	}()
+
+	<-stopped
+	deps.Logger.Info("Server stopped")
 }

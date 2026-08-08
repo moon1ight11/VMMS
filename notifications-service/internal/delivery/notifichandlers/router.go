@@ -5,24 +5,33 @@ import (
 	"fmt"
 	"net/http"
 	"notifications-service/internal/config"
+	"notifications-service/internal/delivery/middleware"
+
+	"go.opentelemetry.io/otel/trace"
 )
 
 type Router struct {
 	notifhandlers *Notificationshandlers
 	server        *http.Server
 	cfg           *config.Config
+	tracer        trace.Tracer
 }
 
-func NewRouter(notifhandlers *Notificationshandlers, cfg *config.Config) *Router {
+func NewRouter(notifhandlers *Notificationshandlers, cfg *config.Config, tracer trace.Tracer) *Router {
 	return &Router{
 		notifhandlers: notifhandlers,
 		cfg:           cfg,
+		tracer:        tracer,
 	}
 }
 
 func (r *Router) Init() {
 	mux := http.NewServeMux()
-	mux.HandleFunc("/notifications", r.notifhandlers.NotificHandle)
+
+	var handler http.Handler = http.HandlerFunc(r.notifhandlers.NotificHandle)
+	handler = middleware.TracingMiddleware(r.tracer)(handler)
+
+	mux.Handle("/notifications", handler)
 
 	r.server = &http.Server{
 		Addr:    fmt.Sprintf("%s:%s", r.cfg.Server.Host, r.cfg.Server.Port),

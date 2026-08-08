@@ -1,4 +1,3 @@
-// // internal/middleware/response_writer.go
 package middleware
 
 import (
@@ -6,7 +5,6 @@ import (
 	"net/http"
 )
 
-// мидлвар для записи токена в куку
 func ResponseWriterMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := context.WithValue(r.Context(), ResponseWriterKey, w)

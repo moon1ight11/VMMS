@@ -12,15 +12,12 @@ import (
 func TracingMiddleware(tracer trace.Tracer) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			// получаем контекст из заголовков
 			propagator := otel.GetTextMapPropagator()
 			ctx := propagator.Extract(r.Context(), propagation.HeaderCarrier(r.Header))
 
-			// стартовый спан для микросервиса
 			ctx, span := tracer.Start(ctx, r.Method+" "+r.URL.Path)
 			defer span.End()
 
-			// кастомные атрибуты запроса
 			span.SetAttributes(
 				attribute.String("http.method", r.Method),
 				attribute.String("http.url", r.URL.String()),
@@ -29,7 +26,6 @@ func TracingMiddleware(tracer trace.Tracer) func(http.Handler) http.Handler {
 
 			w.Header().Set("X-Trace-Id", span.SpanContext().TraceID().String())
 
-			// пробрасываем контекст дальше
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}

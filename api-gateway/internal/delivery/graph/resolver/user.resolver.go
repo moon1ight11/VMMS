@@ -13,44 +13,37 @@ import (
 
 // Register is the resolver for the register field.
 func (r *mutationResolver) Register(ctx context.Context, email string, password string, name string) (*model.AuthPayload, error) {
-	// создаем стартовый спан для резолвера
-	ctx, span := r.tracer.Start(ctx, "Resolver.UserRegister")
+	ctx, span := r.tracer.Start(ctx, "resolver.User.Register")
 	defer span.End()
 
-	// устанавливаем кастомные атрибуты
 	span.SetAttributes(
 		attribute.String("user.name", name),
 		attribute.String("user.email", email),
 	)
 
-	// создаем пользователя и возвращаем id
 	result, err := r.userService.Register(ctx, email, password, name)
 	if err != nil {
 		span.RecordError(err)
 		span.SetStatus(codes.Error, err.Error())
-		r.logger.Error("Error in RegisterResolver", "error", err, "user_email", email)
-		return nil, fmt.Errorf("error in RegisterResolver: %w", err)
+		r.logger.Error("Failed to register user", "email", email, "error", err)
+		return nil, fmt.Errorf("resolver.User.Register: %w", err)
 	}
 
-	span.SetAttributes(
-		attribute.String("user.id", result.User.ID.String()),
-	)
+	span.SetAttributes(attribute.String("user.id", result.User.ID.String()))
 
-	// Устанавливаем cookie
 	if w, ok := middleware.GetResponseWriter(ctx); ok {
 		http.SetCookie(w, &http.Cookie{
 			Name:     r.cfg.JWT.TokenName,
 			Value:    result.Token,
 			HttpOnly: true,
-			Secure:   false,
+			Secure:   r.cfg.JWT.SecureCookie,
 			SameSite: http.SameSiteLaxMode,
 			Path:     "/",
 			MaxAge:   r.cfg.JWT.TokenMaxAge,
 		})
 	}
-	r.logger.Info("User registered successful", "user_email", email)
+	r.logger.Info("User registered", "email", email)
 
-	// возвращаем залогиненного пользователя
 	return &model.AuthPayload{
 		Token: result.Token,
 		User: &model.User{
@@ -64,43 +57,34 @@ func (r *mutationResolver) Register(ctx context.Context, email string, password 
 
 // Login is the resolver for the login field.
 func (r *mutationResolver) Login(ctx context.Context, email string, password string) (*model.AuthPayload, error) {
-	// создаем стартовый спан для резолвера
-	ctx, span := r.tracer.Start(ctx, "Resolver.UserLogin")
+	ctx, span := r.tracer.Start(ctx, "resolver.User.Login")
 	defer span.End()
 
-	// устанавливаем кастомные атрибуты
-	span.SetAttributes(
-		attribute.String("user.email", email),
-	)
+	span.SetAttributes(attribute.String("user.email", email))
 
-	// передаем в сервисы
 	result, err := r.userService.Login(ctx, email, password)
 	if err != nil {
 		span.RecordError(err)
 		span.SetStatus(codes.Error, err.Error())
-		r.logger.Error("Error in LoginResolver", "error", err, "user_email", email)
-		return nil, fmt.Errorf("error in LoginResolver: %w", err)
+		r.logger.Error("Failed to login", "email", email, "error", err)
+		return nil, fmt.Errorf("resolver.User.Login: %w", err)
 	}
 
-	span.SetAttributes(
-		attribute.String("user.id", result.User.ID.String()),
-	)
+	span.SetAttributes(attribute.String("user.id", result.User.ID.String()))
 
-	// устанавливаем токен в куку
 	if w, ok := middleware.GetResponseWriter(ctx); ok {
 		http.SetCookie(w, &http.Cookie{
 			Name:     r.cfg.JWT.TokenName,
 			Value:    result.Token,
 			HttpOnly: true,
-			Secure:   false,
+			Secure:   r.cfg.JWT.SecureCookie,
 			SameSite: http.SameSiteLaxMode,
 			Path:     "/",
 			MaxAge:   r.cfg.JWT.TokenMaxAge,
 		})
 	}
-	r.logger.Info("User login successful", "user_email", email)
+	r.logger.Info("User logged in", "email", email)
 
-	// возвращаем залогиненного пользователя
 	return &model.AuthPayload{
 		Token: result.Token,
 		User: &model.User{
@@ -114,71 +98,58 @@ func (r *mutationResolver) Login(ctx context.Context, email string, password str
 
 // Logout is the resolver for the logout field.
 func (r *mutationResolver) Logout(ctx context.Context) (bool, error) {
-	// создаем стартовый спан для резолвера
-	ctx, span := r.tracer.Start(ctx, "Resolver.UserLogout")
+	ctx, span := r.tracer.Start(ctx, "resolver.User.Logout")
 	defer span.End()
 
-	// проверяем авторизацию
 	userID, err := middleware.RequireAuth(ctx)
 	if err != nil {
 		span.RecordError(err)
 		span.SetStatus(codes.Error, err.Error())
-		r.logger.Error("Error in LogoutResolver", "error", err, "user_id", userID)
-		return false, fmt.Errorf("error in LogoutResolver: %w", err)
+		r.logger.Error("Failed to logout", "error", err)
+		return false, fmt.Errorf("resolver.User.Logout: %w", err)
 	}
 
-	// устанавливаем кастомные атрибуты
-	span.SetAttributes(
-		attribute.String("user.id", userID.String()),
-	)
+	span.SetAttributes(attribute.String("user.id", userID.String()))
 
-	// удаляем токен из куки
 	if w, ok := middleware.GetResponseWriter(ctx); ok {
 		http.SetCookie(w, &http.Cookie{
 			Name:     r.cfg.JWT.TokenName,
 			Value:    "",
 			HttpOnly: true,
-			Secure:   false,
+			Secure:   r.cfg.JWT.SecureCookie,
 			SameSite: http.SameSiteLaxMode,
 			Path:     "/",
 			MaxAge:   -1,
 		})
 	}
-	r.logger.Info("User logout successful", "user_id", userID)
+	r.logger.Info("User logged out", "userID", userID)
 
 	return true, nil
 }
 
 // Me is the resolver for the me field.
 func (r *queryResolver) Me(ctx context.Context) (*model.User, error) {
-	// создаем стартовый спан для резолвера
-	ctx, span := r.tracer.Start(ctx, "Resolver.UserMe")
+	ctx, span := r.tracer.Start(ctx, "resolver.User.Me")
 	defer span.End()
 
-	// проверяем авторизацию
 	userID, err := middleware.RequireAuth(ctx)
 	if err != nil {
 		span.RecordError(err)
 		span.SetStatus(codes.Error, err.Error())
-		r.logger.Error("Error in MeResolver", "error", err)
-		return nil, fmt.Errorf("error in MeResolver: %w", err)
+		r.logger.Error("Failed to get current user", "error", err)
+		return nil, fmt.Errorf("resolver.User.Me: %w", err)
 	}
 
-	// устанавливаем кастомные атрибуты
-	span.SetAttributes(
-		attribute.String("user.id", userID.String()),
-	)
+	span.SetAttributes(attribute.String("user.id", userID.String()))
 
-	// получаем пользователя из сервиса
 	user, err := r.userService.GetUserByID(ctx, userID)
 	if err != nil {
 		span.RecordError(err)
 		span.SetStatus(codes.Error, err.Error())
-		r.logger.Error("Error in MeResolver", "error", err, "user_id", userID)
-		return nil, fmt.Errorf("error in MeResolver: %w", err)
+		r.logger.Error("Failed to get user by ID", "userID", userID, "error", err)
+		return nil, fmt.Errorf("resolver.User.Me: %w", err)
 	}
 
-	// возвращаем инфу пользоавтеля
 	return &model.User{
 		ID:        user.ID.String(),
 		Name:      user.Name,

@@ -2,24 +2,29 @@ package main
 
 import (
 	"api-gateway/internal/app"
+	"api-gateway/internal/config"
+	"api-gateway/internal/delivery/middleware"
 	"api-gateway/internal/delivery/server"
 	"log"
 )
 
 func main() {
-	// инициализируем зависимости зависимостей
-	deps, err := app.Initialize()
+	cfg, err := config.Load()
+	if err != nil {
+		log.Fatalf("Failed to load config: %v", err)
+	}
+
+	deps, err := app.Initialize(cfg)
 	if err != nil {
 		log.Fatalf("Failed to initialize application: %v", err)
 	}
-	defer deps.Close() 
+	defer deps.Close()
 
-	// создаем сервер
-	srv := server.NewServer(deps.Config, deps.Logger, deps.TracerProvider)
-	srv.RegisterGraphQL(deps.GraphQLResolver, deps.JWTService)
+	srv := server.NewServer(deps.Config, deps.Logger)
+	srv.Use(middleware.AuthMiddleware(deps.JWTService, deps.Config))
+	srv.RegisterGraphQL(deps.GraphQLResolver, deps.TracerProvider.Tracer(cfg.ServiceName))
 
-	// запускаем сервер
 	if err := srv.Start(); err != nil {
-		log.Fatalf("Failed to start server: %v", err)
+		log.Printf("Server error: %v", err)
 	}
 }
